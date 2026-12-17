@@ -1,0 +1,18 @@
+[Unit]
+Description=Install a newer signed release of rust-face-unlock
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rust-face-unlock-update --update
+TimeoutStartSec=20min
+ProtectSystem=strict
+ReadWritePaths=/usr/local/lib/rust-face-unlock
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes

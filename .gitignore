@@ -1,0 +1,6 @@
+/target/
+/models/
+
+# Private release signing material
+*.key
+*ed25519.pem

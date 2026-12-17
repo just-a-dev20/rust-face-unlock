@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.22)
+project(kcm_faceunlock VERSION 0.1.0 LANGUAGES CXX)
+
+find_package(ECM 6.0 REQUIRED NO_MODULE)
+set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+include(KDEInstallDirs6)
+include(KDECMakeSettings)
+include(KDECompilerSettings NO_POLICY_SCOPE)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Quick)
+find_package(KF6 6.0 REQUIRED COMPONENTS Config CoreAddons KCMUtils)
+
+set(FACE_UNLOCK_EXECUTABLE "/usr/local/bin/rust-face-unlock" CACHE FILEPATH "Installed Rust helper")
+kcmutils_add_qml_kcm(kcm_faceunlock SOURCES module.cpp)
+target_compile_definitions(kcm_faceunlock PRIVATE FACE_UNLOCK_EXECUTABLE="${FACE_UNLOCK_EXECUTABLE}")
+target_link_libraries(kcm_faceunlock PRIVATE Qt6::Quick KF6::ConfigCore KF6::CoreAddons KF6::KCMUtilsQuick)

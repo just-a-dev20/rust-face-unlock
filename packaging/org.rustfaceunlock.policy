@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "https://specifications.freedesktop.org/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>rust-face-unlock</vendor>
+  <icon_name>edit-image-face-detect</icon_name>
+  <action id="org.rustfaceunlock.approve">
+    <description>Approve face unlock for the current user</description>
+    <description xml:lang="de">Gesichtsentsperrung für das aktuelle Konto freigeben</description>
+    <message>Approve the face profile and set up the kde-face PAM service if missing</message>
+    <message xml:lang="de">Gesichtsprofil freigeben und den PAM-Dienst kde-face bei Bedarf einrichten</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/rust-face-unlock-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">approve</annotate>
+  </action>
+  <action id="org.rustfaceunlock.revoke">
+    <description>Revoke face unlock for the current user</description>
+    <description xml:lang="de">Gesichtsentsperrung für das aktuelle Konto widerrufen</description>
+    <message>Revoke approval for the current user's face profile</message>
+    <message xml:lang="de">Freigabe des Gesichtsprofils für das aktuelle Konto widerrufen</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/rust-face-unlock-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">revoke</annotate>
+  </action>
+</policyconfig>

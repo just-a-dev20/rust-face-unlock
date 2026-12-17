@@ -1,0 +1,20 @@
+[package]
+name = "rust-face-unlock"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "rust-face-unlock"
+
+[dependencies]
+anyhow = "1"
+facecore = "0.3.5"
+nix = { version = "0.31", features = ["user", "process", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+getrandom = "0.4"
+sha2 = "0.10"
+v4l = "0.14"
+
+[profile.dev]
+debug = 0

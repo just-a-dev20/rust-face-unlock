@@ -1,0 +1,117 @@
+//! Settings module protocol. Only state and a successfully tested digest are
+//! returned as JSON. Camera instructions are flushed as individual text lines.
+use std::process::Command;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::json;
+
+use crate::{
+    camera, enroll, pam_service,
+    profile::{Store, approval_path},
+    verify_profile,
+};
+
+fn state(store: &Store) -> Result<()> {
+    let path = store.path();
+    let present = path.is_symlink() || path.try_exists()?;
+    let mut state = json!({
+        "cameras": camera::choices(),
+        "present": present,
+        "approved": false,
+        "installed": false
+    });
+    match pam_service::installed() {
+        Ok(installed) => state["installed"] = installed.into(),
+        Err(err) => state["conflict"] = err.to_string().into(),
+    }
+    if present {
+        match store.load() {
+            Ok(checked) => {
+                state["approved"] = checked.check_approval().is_ok().into();
+                state["devices"] = json!(checked.profile.devices);
+            }
+            Err(err) => state["problem"] = err.to_string().into(),
+        }
+    }
+    println!("{state}");
+    Ok(())
+}
+
+fn authorize(args: &[&str]) -> Result<()> {
+    let status = Command::new("/usr/bin/pkexec")
+        .args([
+            "--disable-internal-agent",
+            "/usr/local/libexec/rust-face-unlock-admin",
+        ])
+        .args(args)
+        .status()
+        .context("Polkit konnte nicht gestartet werden")?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(126) => bail!("Autorisierung abgebrochen."),
+        _ => bail!("Administrative Freigabe fehlgeschlagen."),
+    }
+}
+
+pub fn run(store: &Store, args: &[String]) -> Result<()> {
+    match args {
+        [op] if op == "state" => state(store),
+        [op, rgb, ir] if op == "enroll" => enroll(store, rgb.parse()?, ir.parse()?),
+        [op] if op == "verify" => {
+            let checked = store.load()?;
+            verify_profile(&checked.profile)?;
+            println!("{}", json!({"tested": checked.digest}));
+            Ok(())
+        }
+        [op, tested] if op == "activate" => {
+            let checked = store.load()?;
+            ensure!(
+                *tested == checked.digest,
+                "Das Profil hat sich geändert. Bitte erneut testen."
+            );
+            if !pam_service::installed()? || checked.check_approval().is_err() {
+                authorize(&["approve", tested])?;
+            }
+            let current = store.load()?;
+            ensure!(
+                current.digest == *tested && pam_service::installed()?,
+                "Profil oder PAM-Dienst geändert."
+            );
+            current.check_approval()
+        }
+        [op] if op == "remove" => {
+            if approval_path().try_exists()? {
+                authorize(&["revoke"])?;
+            }
+            store.remove()
+        }
+        _ => bail!("Unbekannte Einrichtungsaktion"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn refuses_changed_profile_before_calling_polkit() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let store = Store::new(home.path());
+        store.prepare()?;
+        let mut v = vec![0.0; 128];
+        v[0] = 1.0;
+        let device = |index| json!({"index":index, "card":"camera", "driver":"test", "bus":"usb"});
+        store.save(&serde_json::from_value(json!({
+            "devices": {"rgb":device(2), "ir":device(4)},
+            "face": {"rgb":v, "ir":v}
+        }))?)?;
+        let tested = store.load()?.digest;
+        let mut bytes = fs::read(store.path())?;
+        bytes.push(b' ');
+        fs::write(store.path(), bytes)?;
+        let error = run(&store, &["activate".into(), tested]).unwrap_err();
+        assert!(error.to_string().contains("geändert"));
+        Ok(())
+    }
+}

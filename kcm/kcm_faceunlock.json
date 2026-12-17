@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Name": "Face Unlock",
+        "Name[de]": "Gesichtsentsperrung",
+        "Description": "Set up RGB and infrared cameras to unlock the screen",
+        "Description[de]": "RGB- und Infrarotkamera zum Entsperren des Bildschirms einrichten",
+        "Icon": "edit-image-face-detect"
+    },
+    "X-KDE-Keywords": "face unlock,biometrics,camera,infrared,screen lock,RGB,IR",
+    "X-KDE-Keywords[de]": "Gesichtserkennung,Gesichtsentsperrung,Biometrie,Kamera,Infrarot,Bildschirmsperre,RGB,IR",
+    "X-KDE-System-Settings-Parent-Category": "security-privacy",
+    "X-KDE-Weight": 12
+}
