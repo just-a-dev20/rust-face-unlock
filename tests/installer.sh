@@ -43,3 +43,19 @@ for v in v0.2.0 v0.3.0; do
 done
 [[ -d $base/v0.2.0 && ! -e $base/v0.1.0 ]]
 echo 'Version checks, signature verification, version binding and atomic switch passed.'
+
+# Simulate GitHub's release redirect. Only canonical stable tags are valid.
+(
+    download() {
+        [[ ${!#} == "$releases/latest" ]] || return 1
+        printf '%s' "$redirect"
+    }
+    redirect="$releases/tag/v0.1.1"
+    [[ $(latest) == v0.1.1 ]]
+    for redirect in "$releases/latest" "$releases/tag/v0.2.0-rc.1" "https://example.org/tag/v1.0.0"; do
+        if latest; then fail "Accepted unexpected redirect: $redirect"; fi
+    done
+    download() { return 22; }
+    if latest; then fail "Accepted failed request"; fi
+)
+echo 'Anonymous GitHub release lookup passed.'

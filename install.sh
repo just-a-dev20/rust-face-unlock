@@ -3,7 +3,7 @@
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 022
-repo=just-a-dev20/rust-face-unlock
+releases=https://github.com/just-a-dev20/rust-face-unlock/releases
 base=/usr/local/lib/rust-face-unlock
 current=$base/current
 unit=rust-face-unlock-update
@@ -24,34 +24,33 @@ dependencies() {
     if command -v apt-get >/dev/null; then
         apt-get update
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl gh openssl coreutils util-linux gzip tar libpam-modules \
+            ca-certificates curl openssl coreutils util-linux gzip tar libpam-modules \
             libkscreenlocker6 kde-config-screenlocker systemsettings pkexec polkit-kde-agent-1 \
             libkf6kcmutils-bin libkf6kcmutilsquick6 qt6-svg-plugins qml6-module-org-kde-kirigami \
             qml6-module-org-kde-kcmutils qml6-module-qtquick-controls qml6-module-qtquick-layouts \
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript
     elif command -v pacman >/dev/null; then
-        pacman -S --needed --noconfirm ca-certificates curl github-cli openssl coreutils util-linux \
+        pacman -S --needed --noconfirm ca-certificates curl openssl coreutils util-linux \
             gzip tar pam kscreenlocker systemsettings polkit-kde-agent kcmutils kirigami qt6-svg qt6-declarative
     elif command -v dnf >/dev/null; then
-        dnf install -y ca-certificates curl gh openssl coreutils util-linux gzip tar pam kscreenlocker \
+        dnf install -y ca-certificates curl openssl coreutils util-linux gzip tar pam kscreenlocker \
             plasma-systemsettings polkit-kde kf6-kcmutils kf6-kirigami qt6-qtsvg qt6-qtdeclarative
     else
         fail "Unterstützt werden Debian/Ubuntu, Arch und Fedora mit Plasma 6."
     fi
 }
 
-# Run GitHub CLI as the desktop user. No credentials in the unit, arguments or
-# release directory. All downloaded bytes are treated as untrusted until verified.
-github() {
-    setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs \
-        env -i HOME="$home" USER="$account" LOGNAME="$account" PATH=/usr/bin:/bin \
-        XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-        GH_NO_UPDATE_NOTIFIER=1 GH_NO_EXTENSION_UPDATE_NOTIFIER=1 \
-        /usr/bin/gh "$@" 9>&-
+# Ignore curlrc and follow HTTPS redirects only. No account or API token needed.
+download() {
+    curl -q -fsSL --proto '=https' --retry 3 --connect-timeout 15 --max-time 300 "$@"
 }
 
 latest() {
-    github api "repos/$repo/releases/latest" --jq 'select(.draft == false and .prerelease == false) | .tag_name'
+    local url version
+    url=$(download --head --output /dev/null --write-out '%{url_effective}' "$releases/latest") || return 1
+    version=${url#"$releases/tag/"}
+    [[ $version =~ $version_pattern ]] || return 1
+    printf '%s\n' "$version"
 }
 
 newer() {
@@ -81,8 +80,7 @@ prepare_models() {
         if [[ -f $current/models/$name && $(sha256sum < "$current/models/$name") == "$hash  -" ]]; then
             cp "$current/models/$name" "$work/files/models/$name"
         else
-            curl -q -fsSL --proto '=https' --retry 3 --max-time 300 \
-                "$url/$directory/$name" -o "$work/files/models/$name"
+            download "$url/$directory/$name" -o "$work/files/models/$name"
         fi
     done < "$work/files/models.sha256"
     (cd "$work/files/models" && sha256sum --strict -c ../models.sha256)
@@ -91,9 +89,8 @@ prepare_models() {
 prepare_release() {
     local file="rust-face-unlock-$tag-linux-x86_64.tar.gz"
     printf 'Lade %s …\n' "$file"
-    # Only the root-owned reader can write the files later verified and extracted.
-    github release download "$tag" --repo "$repo" --pattern "$file" --output - | head -c 134217728 > "$work/archive"
-    github release download "$tag" --repo "$repo" --pattern "$file.sig" --output - | head -c 65 > "$work/signature"
+    download --max-filesize 134217728 "$releases/download/$tag/$file" -o "$work/archive"
+    download --max-filesize 64 "$releases/download/$tag/$file.sig" -o "$work/signature"
     verify_archive
     [[ $("$work/files/rust-face-unlock" --version) == "rust-face-unlock ${tag#v}" ]] ||
         fail "Inkompatibles Programm. Benötigt Linux x86_64 und glibc ab 2.39."
@@ -163,7 +160,7 @@ install_timer() {
 }
 
 uninstall() {
-    [[ -f $current/VERSION && -f $base/uid ]] || fail "Keine verwaltete Installation."
+    [[ -f $current/VERSION && -f $base/plugins ]] || fail "Keine verwaltete Installation."
     systemctl disable --now "$unit.timer"
     if cmp -s "$current/kde-face" /etc/pam.d/kde-face; then rm /etc/pam.d/kde-face; fi
     plugins=$(cat "$base/plugins")
@@ -187,28 +184,19 @@ main() {
     [[ $(uname -m) == x86_64 && $(uname -s) == Linux ]] || fail "Dieses Release benötigt Linux x86_64."
     if [[ $action == --install ]]; then
         [[ -d /run/systemd/system ]] || fail "systemd muss aktiv sein."
-        uid=${SUDO_UID:-0}
-        [[ $uid != 0 ]] || fail "Bitte als Plasma-Benutzer mit sudo-Rechten starten."
         dependencies
         install -d -m755 "$base" /etc/rust-face-unlock
     else
-        [[ -f $base/uid ]] || fail "Bitte zuerst ./install.sh ausführen."
-        uid=$(cat "$base/uid")
+        [[ -f $base/plugins ]] || fail "Bitte zuerst ./install.sh ausführen."
     fi
     exec 9>"$base/.lock"
     flock -n 9 || fail "Ein anderer Installationsvorgang läuft."
     if [[ $action == --uninstall ]]; then uninstall; return; fi
-    [[ $uid =~ ^[1-9][0-9]*$ ]] || fail "Ungültige Benutzer-ID"
-    IFS=: read -r account _ _ gid _ home _ < <(getent passwd "$uid")
     if [[ $action == --install ]]; then
         plugins=$(plugin_dir)
         link_files check
-        if ! github auth status --hostname github.com >/dev/null 2>&1; then
-            github auth login --hostname github.com --web --git-protocol https
-        fi
     fi
-    tag=$(latest) || fail "GitHub-Zugriff für $account prüfen (gh auth login)."
-    [[ $tag =~ $version_pattern ]] || fail "Kein gültiges stabiles Release gefunden."
+    tag=$(latest) || fail "Das neueste stabile GitHub-Release konnte nicht ermittelt werden."
     installed=v0.0.0
     if [[ -f $current/VERSION ]]; then installed=$(cat "$current/VERSION"); fi
     [[ $installed =~ $version_pattern ]] || fail "Ungültiger lokaler Versionsstand."
@@ -224,11 +212,11 @@ main() {
         return
     fi
     if [[ $action == --install ]]; then
-        printf '%s\n' "$uid" > "$base/uid"
         printf '%s\n' "$plugins" > "$base/plugins"
         link_files apply
         install_timer
     fi
+    rm -f -- "$base/uid" # No longer needed since v0.1.1.
     echo "Installiert. KDE-Systemeinstellungen neu öffnen → Gesichtsentsperrung."
 }
 

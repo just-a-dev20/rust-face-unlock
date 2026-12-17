@@ -15,7 +15,7 @@ Es gibt keine Anbindung an SDDM, SSH oder sudo.
 
 ## Automatische Installation und Updates
 
-Lade [install.sh aus dem aktuellen Release](https://github.com/just-a-dev20/rust-face-unlock/releases/latest)
+Lade [install.sh aus dem aktuellen Release](https://github.com/just-a-dev20/rust-face-unlock/releases/latest/download/install.sh)
 herunter oder verwende die Datei aus einem vertrauenswürdigen Checkout.
 Lies vor der Installation die [Modellhinweise](#bauen-und-einrichten).
 Starte das Skript als normaler Plasma-Benutzer mit sudo-Rechten.
@@ -31,18 +31,15 @@ KF6 und OpenSSL 3. Für den Sperrbildschirm brauchst du die separate Methode
 das Einstellungsmodul anzeigen, ohne diese Methode zu unterstützen.
 
 Das Skript verwendet APT (Debian/Ubuntu), pacman (Arch) oder DNF (Fedora)
-und installiert die Laufzeitabhängigkeiten einschließlich GitHub CLI. Es
-ersetzt keine vorhandene manuelle Installation. Entferne diese gegebenenfalls
-zuerst mit den zugehörigen Make-Zielen. Ein Compiler wird für den
-Binärrelease nicht benötigt.
+und installiert die Laufzeitabhängigkeiten. Ein Compiler wird für den
+Binärrelease nicht benötigt. Entferne eine manuelle Installation zuerst
+mit den zugehörigen Make-Zielen.
 
-Solange dieses Repository privat ist, benötigt dein GitHub-Konto Lesezugriff.
-Falls nötig, startet das Skript die Browser-Anmeldung von `gh`. Der tägliche
-Updater führt die GitHub-Abfragen unter der bei der Installation gespeicherten
-Benutzer-ID aus und nutzt die normale GitHub-CLI-Anmeldung. Es wird kein Token
-in eine systemd-Datei kopiert. Ein gesperrter Schlüsselbund oder fehlender
-Zugriff kann Updates verhindern. Prüfe in diesem Fall `gh auth status` in
-deiner Plasma-Sitzung und starte die Aktualisierung erneut.
+**Ab v0.1.1 funktionieren Installation und tägliche Updates ohne GitHub-Konto.**
+Der Installer lädt die signierten Dateien direkt über HTTPS. Wenn du v0.1.0
+schon automatisch installiert hast, kannst du das aktuelle `install.sh` einmal
+mit `bash install.sh` starten. Dies aktualisiert auch den alten Updater, wenn
+er wegen einer fehlenden GitHub-Anmeldung nicht mehr funktioniert.
 
 Nach der Installation öffne **Systemeinstellungen → Sicherheit und Datenschutz
 → Gesichtsentsperrung** oder `kcmshell6 kcm_faceunlock`. Folge den
@@ -52,7 +49,7 @@ Die Installation selbst verändert keine PAM-Regeln.
 ### Aktualisierungen verwalten
 
 Der systemweite Timer prüft täglich mit bis zu einer Stunde zufälliger
-Verzögerung das [neueste veröffentlichte GitHub-Release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release).
+Verzögerung das [neueste veröffentlichte GitHub-Release](https://github.com/just-a-dev20/rust-face-unlock/releases/latest).
 Akzeptiert werden ausschließlich höhere Versionen im Format `vX.Y.Z`.
 Entwürfe und Vorabversionen bleiben außen vor. Die folgenden Befehle
 prüfen den Versionsstand, aktualisieren sofort oder zeigen das Protokoll an.
@@ -82,7 +79,7 @@ einem Update neu. Gesichtsprofile und PAM-Regeln werden bei Updates nicht
 Um auch das Installationsskript vor dem Start zu prüfen, lade zusätzlich
 `install.sh.sig` und `release-key.pem` herunter. Vergleiche den Fingerabdruck
 des öffentlichen Schlüssels mit einer vertrauenswürdigen Kopie. Der
-SHA-256-Wert der PEM-Datei für v0.1.0 lautet
+SHA-256-Wert der PEM-Datei lautet
 `1ab5d655a17402bd8e76453ede87aaaa6bece07c2594129106e33744f6501599`.
 
 ```sh
