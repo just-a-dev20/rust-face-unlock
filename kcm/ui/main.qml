@@ -136,8 +136,6 @@ KCM.SimpleKCM {
                 spacing: Kirigami.Units.largeSpacing
                 Kirigami.Icon {
                     source: Qt.resolvedUrl("face.svg")
-                    isMask: true
-                    color: root.active ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.highlightColor
                     implicitWidth: Kirigami.Units.iconSizes.large
                     implicitHeight: implicitWidth
                 }

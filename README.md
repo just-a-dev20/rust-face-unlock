@@ -1,6 +1,10 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="96" height="96" alt="">
+</p>
 
-# rust-face-unlock
+<h1 align="center">rust-face-unlock</h1>
+
+<p align="center">Local RGB + infrared face unlock for KDE Plasma</p>
 
 Experimentelle Gesichtserkennung für den KDE-Plasma-Sperrbildschirm unter Linux.
 **RGB und Infrarot sind beide erforderlich.** Fällt eine Kamera aus oder passt
