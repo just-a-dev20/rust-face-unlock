@@ -1,14 +1,24 @@
+--- a/greeter/greeterapp.h
++++ b/greeter/greeterapp.h
+@@ -8,6 +8,7 @@
+ #include <KPackage/PackageStructure>
+ #include <QGuiApplication>
+ #include <QQuickView>
++#include <QSet>
+ #include <QUrl>
+
+ namespace KWayland
+@@ -77,6 +78,7 @@
+     QString m_packageName;
+     QUrl m_mainQmlPath;
+     QList<QQuickView *> m_views;
++    QSet<QScreen *> m_sleepingScreens;
+     QTimer *m_delayedLockTimer;
+     bool m_testing;
+     bool m_immediateLock;
 --- a/greeter/greeterapp.cpp
 +++ b/greeter/greeterapp.cpp
-@@ -42,6 +42,7 @@
- #include <QClipboard>
- #include <QDBusConnection>
- #include <QFile>
-+#include <QSet>
- #include <QKeyEvent>
- #include <QMimeData>
- #include <QThread>
-@@ -168,6 +169,23 @@
+@@ -168,6 +168,32 @@
      KLocalization::setupLocalizedContext(m_engine.get());
 
      m_authenticators = new PamAuthenticators(KUser().loginName(), this);
@@ -18,12 +28,21 @@
 +        });
 +        if (KWindowSystem::isPlatformWayland()) {
 +            auto dpms = new KScreen::Dpms(this);
-+            connect(dpms, &KScreen::Dpms::modeChanged, this, [this, off = QSet<QScreen *>{}](KScreen::Dpms::Mode mode, QScreen *screen) mutable {
++            const auto stopIfAsleep = [this] {
++                if (m_sleepingScreens.size() == screens().size()) {
++                    m_authenticators->setFaceAwake(false);
++                }
++            };
++            connect(this, &QGuiApplication::screenRemoved, this, [this, stopIfAsleep](QScreen *screen) {
++                m_sleepingScreens.remove(screen);
++                stopIfAsleep();
++            });
++            connect(dpms, &KScreen::Dpms::modeChanged, this, [this, stopIfAsleep](KScreen::Dpms::Mode mode, QScreen *screen) {
 +                // Initial On notifications must never trigger a scan on lock.
 +                if (mode != KScreen::Dpms::On) {
-+                    off.insert(screen);
-+                    m_authenticators->setFaceAwake(false);
-+                } else if (off.remove(screen)) {
++                    m_sleepingScreens.insert(screen);
++                    stopIfAsleep();
++                } else if (m_sleepingScreens.remove(screen)) {
 +                    m_authenticators->setFaceAwake(true);
 +                }
 +            });
