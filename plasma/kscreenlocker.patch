@@ -1,3 +1,37 @@
+--- a/greeter/greeterapp.cpp
++++ b/greeter/greeterapp.cpp
+@@ -42,6 +42,7 @@
+ #include <QClipboard>
+ #include <QDBusConnection>
+ #include <QFile>
++#include <QSet>
+ #include <QKeyEvent>
+ #include <QMimeData>
+ #include <QThread>
+@@ -168,6 +169,23 @@
+     KLocalization::setupLocalizedContext(m_engine.get());
+
+     m_authenticators = new PamAuthenticators(KUser().loginName(), this);
++    if (m_authenticators->automaticFace()) {
++        connect(m_logindIntegration, &LogindIntegration::prepareForSleep, this, [this](bool sleeping) {
++            m_authenticators->setFaceAwake(!sleeping);
++        });
++        if (KWindowSystem::isPlatformWayland()) {
++            auto dpms = new KScreen::Dpms(this);
++            connect(dpms, &KScreen::Dpms::modeChanged, this, [this, off = QSet<QScreen *>{}](KScreen::Dpms::Mode mode, QScreen *screen) mutable {
++                // Initial On notifications must never trigger a scan on lock.
++                if (mode != KScreen::Dpms::On) {
++                    off.insert(screen);
++                    m_authenticators->setFaceAwake(false);
++                } else if (off.remove(screen)) {
++                    m_authenticators->setFaceAwake(true);
++                }
++            });
++        }
++    }
+
+     auto state = m_engine->singletonInstance<LockscreenState *>("org.kde.kscreenlocker", "LockscreenState");
+     state->init(this);
 --- a/greeter/pamauthenticators.h
 +++ b/greeter/pamauthenticators.h
 @@ -43,6 +43,9 @@
@@ -10,7 +44,7 @@
      Q_PROPERTY(bool hadPrompt READ hadPrompt NOTIFY hadPromptChanged)
      Q_PROPERTY(Authenticator authenticator MEMBER m_authenticator NOTIFY authenticatorChanged)
 
-@@ -67,6 +70,12 @@
+@@ -67,6 +70,15 @@
 
      AuthenticatorsState state() const;
      Q_SIGNAL void stateChanged();
@@ -18,6 +52,9 @@
 +    QString faceStatus() const;
 +    bool scanningFace() const;
 +    Q_SIGNAL void faceStatusChanged();
++    Q_SIGNAL void faceWakeRequested();
++    void setFaceAwake(bool awake);
++    Q_INVOKABLE bool takeFaceWake();
 +    Q_INVOKABLE void startFace();
 +    Q_INVOKABLE void stopFace();
      Q_INVOKABLE void startAuthenticating();
@@ -37,17 +74,18 @@
  #include <KConfig>
  #include <KConfigGroup>
  #include <KSharedConfig>
-@@ -29,6 +31,9 @@
+@@ -29,6 +31,10 @@
      std::unique_ptr<PamAuthenticator> m_fingerprintAuthenticator = nullptr;
      std::optional<bool> m_fingerprintAvailable;
      AuthenticatorsState state = AuthenticatorsState::Idle;
 +    QPointer<PamAuthenticator> face;
 +    QString faceStatus;
 +    bool scanningFace = false;
++    bool wakePending = false;
      bool graceLocked = false;
      bool hadPrompt = false;
      /*! Whether the authenticators is locked. This only turns false if any authenticator reports succeeded */
-@@ -54,7 +59,8 @@
+@@ -54,7 +60,8 @@
      bool ok = false;
      const auto authenticator = static_cast<Authenticator>(authenticators.keysToValue(authenticatorKey.toUtf8().constData(), &ok));
      // The last used authenticator may have been disabled since, or the entry may be bogus.
@@ -57,7 +95,7 @@
          return Authenticator::Regular;
      }
      return authenticator;
-@@ -79,6 +85,70 @@
+@@ -79,6 +86,85 @@
      return d->state;
  }
 
@@ -75,6 +113,21 @@
 +bool PamAuthenticators::scanningFace() const
 +{
 +    return d->scanningFace;
++}
++
++void PamAuthenticators::setFaceAwake(bool awake)
++{
++    d->wakePending = awake;
++    if (awake) {
++        Q_EMIT faceWakeRequested();
++    } else {
++        stopFace();
++    }
++}
++
++bool PamAuthenticators::takeFaceWake()
++{
++    return std::exchange(d->wakePending, false);
 +}
 +
 +void PamAuthenticators::stopFace()
@@ -128,7 +181,7 @@
  void PamAuthenticators::startAuthenticating()
  {
      if (d->graceLocked) {
-@@ -98,6 +168,7 @@
+@@ -98,6 +184,7 @@
 
  void PamAuthenticators::stopAuthenticating()
  {
@@ -136,7 +189,7 @@
      qCDebug(KSCREENLOCKER_GREET) << "PamAuthenticators: stopping authenticators";
      if (d->m_activeAuthenticator) {
          d->m_activeAuthenticator->cancel();
-@@ -120,6 +191,7 @@
+@@ -120,6 +207,7 @@
 
  void PamAuthenticators::onAuthenticatorChanged()
  {
@@ -144,7 +197,7 @@
      qCWarning(KSCREENLOCKER_GREET) << "PamAuthenticators: Authenticator changed to" << m_authenticator;
      if (d->m_activeAuthenticator) {
          // Be careful with disconnect. Disconnecting the QDBusConnections can cause confusion for Qt leading to crashes.
-@@ -334,5 +406,8 @@
+@@ -334,5 +422,8 @@
 
  void PamAuthenticators::setGraceLocked(bool b)
  {

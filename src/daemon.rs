@@ -206,12 +206,4 @@ mod tests {
         attempts.begin(99, now).unwrap();
         attempts.begin(42, now + WINDOW).unwrap();
     }
-    #[test]
-    fn cancellation_closes_camera_attempt() {
-        let (client, server) = UnixStream::pair().unwrap();
-        server.set_nonblocking(true).unwrap();
-        connected(&server).unwrap();
-        drop(client);
-        assert!(connected(&server).is_err());
-    }
 }

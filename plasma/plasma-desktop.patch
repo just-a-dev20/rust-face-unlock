@@ -1,20 +1,49 @@
 --- a/desktoppackage/contents/lockscreen/LockScreenUi.qml
 +++ b/desktoppackage/contents/lockscreen/LockScreenUi.qml
-@@ -126,7 +126,13 @@
+@@ -58,6 +58,9 @@
+
+     Connections {
+         target: authenticator
++        function onFaceWakeRequested() {
++            lockScreenRoot.handleWake();
++        }
+         function onFailed(kind) {
+             if (kind != 0) { // if this is coming from the noninteractive authenticators
+                 return;
+@@ -126,6 +129,7 @@
      Connections {
          target: sessionManagement
          function onAboutToSuspend() {
 +            lockScreenRoot.uiVisible = false;
              root.clearPassword();
-+        }
-+        function onResumingFromSuspend() {
-+            if (authenticator.automaticFace && (activeScreenMonitor.active || lockScreenRoot.Window.window.active)) {
-+                lockScreenRoot.uiVisible = true;
-+            }
          }
      }
+@@ -139,6 +143,24 @@
+         id: lockScreenRoot
 
-@@ -166,6 +172,9 @@
+         property bool uiVisible: false
++
++        // The active view consumes the shared wake even if focus arrived late.
++        function handleWake() {
++            if (authenticator.automaticFace && (activeScreenMonitor.active || lockScreenRoot.Window.window?.active)
++                    && authenticator.takeFaceWake() && !mainBlock.mainPasswordBox.text.length) {
++                if (uiVisible) {
++                    authenticator.startFace();
++                } else {
++                    uiVisible = true;
++                }
++            }
++        }
++        Connections {
++            target: lockScreenRoot.Window.window
++            function onActiveChanged() {
++                lockScreenRoot.handleWake();
++            }
++        }
+         property bool seenPositionChange: false
+         property bool blockUI: containsMouse && (mainStack.depth > 1 || mainBlock.mainPasswordBox.text.length > 0 || Keyboards.KWinVirtualKeyboard.visible)
+
+@@ -166,6 +188,9 @@
              }
              if (uiVisible) {
                  authenticator.startAuthenticating();
@@ -24,7 +53,18 @@
              } else {
                  authenticator.stopAuthenticating();
              }
-@@ -213,7 +222,7 @@
+@@ -191,7 +216,9 @@
+             lockscreenState: ScreenLocker.LockscreenState
+             window: lockScreenRoot.Window.window
+             onActiveChanged: {
+-                if(!active) {
++                if (active) {
++                    lockScreenRoot.handleWake();
++                } else {
+                     lockScreenRoot.uiVisible = false;
+                 }
+             }
+@@ -213,7 +240,7 @@
          }
          Timer {
              id: fadeoutTimer
@@ -33,6 +73,18 @@
              onTriggered: {
                  if (!lockScreenRoot.blockUI) {
                      mainBlock.mainPasswordBox.showPassword = false;
+@@ -236,7 +263,10 @@
+             duration: Kirigami.Units.veryLongDuration * 2
+         }
+
+-        Component.onCompleted: launchAnimation.start();
++        Component.onCompleted: {
++            launchAnimation.start();
++            handleWake();
++        }
+
+         WallpaperFader {
+             anchors.fill: parent
 --- a/desktoppackage/contents/lockscreen/MainBlock.qml
 +++ b/desktoppackage/contents/lockscreen/MainBlock.qml
 @@ -56,6 +56,31 @@
