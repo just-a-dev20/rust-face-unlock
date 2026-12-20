@@ -64,6 +64,23 @@ public:
         }
     }
 
+    Q_INVOKABLE bool automatic() const
+    {
+        KConfig config(QStringLiteral("kscreenlockerrc"), KConfig::NoGlobals);
+        return config.group(QStringLiteral("Authenticators")).readEntry("AutomaticFace", false);
+    }
+
+    Q_INVOKABLE bool setAutomatic(bool enabled)
+    {
+        KConfig config(QStringLiteral("kscreenlockerrc"), KConfig::NoGlobals);
+        auto group = config.group(QStringLiteral("Authenticators"));
+        if (group.isEntryImmutable("AutomaticFace")) {
+            return false;
+        }
+        group.writeEntry("AutomaticFace", enabled, KConfig::Notify | KConfig::Persistent);
+        return config.sync() && automatic() == enabled;
+    }
+
     Q_INVOKABLE bool faceEnabled() const
     {
         KConfig config(QStringLiteral("kscreenlockerrc"), KConfig::NoGlobals);
@@ -82,6 +99,7 @@ public:
     }
 
 Q_SIGNALS:
+    void frame(int count, const QString &source);
     void instruction(const QString &message);
     void completed(const QVariantMap &data, const QString &error);
 
@@ -90,7 +108,12 @@ private:
     {
         while (process.canReadLine()) {
             const auto line = process.readLine().trimmed();
-            if (line.startsWith('{')) {
+            if (line.startsWith("@frame ")) {
+                const auto fields = line.split(' ');
+                if (fields.size() == 3 && !cancelled) {
+                    Q_EMIT frame(fields[1].toInt(), QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(fields[2]));
+                }
+            } else if (line.startsWith('{')) {
                 result = QJsonDocument::fromJson(line).toVariant().toMap();
             } else {
                 Q_EMIT instruction(QString::fromUtf8(line));

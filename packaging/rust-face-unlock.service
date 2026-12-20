@@ -1,0 +1,22 @@
+[Unit]
+Description=RGB and infrared face verification
+Requires=rust-face-unlock.socket
+After=rust-face-unlock.socket systemd-logind.service
+
+[Service]
+ExecStart=/usr/local/bin/rust-face-unlock serve
+User=rust-face-unlock
+SupplementaryGroups=video
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+CapabilityBoundingSet=
+LimitCORE=0

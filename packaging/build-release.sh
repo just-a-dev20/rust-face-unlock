@@ -8,7 +8,7 @@ key=${RFU_SIGNING_KEY:-"$HOME/.local/share/rust-face-unlock/release-ed25519.pem"
 cmp packaging/release-key.pem <(openssl pkey -in "$key" -pubout)
 cmp packaging/release-key.pem <(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' install.sh)
 tests/installer.sh
-make kcm
+make kcm pam
 cargo test --release --locked
 make test-models
 tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
@@ -23,6 +23,8 @@ package=$temp/package
 mkdir -p "$package/licenses"
 printf '%s\n' "$tag" > "$package/VERSION"
 install -m755 target/release/rust-face-unlock target/release/rust-face-unlock-admin install.sh "$package/"
+install -m755 target/release/pam_rust_face_unlock.so "$package/"
+install -m644 packaging/kde-face-native packaging/rust-face-unlock.{socket,conf} plasma/*.patch "$package/"
 install -m644 "$(find "$DESTDIR" -name kcm_faceunlock.so -print -quit)" "$package/"
 install -m644 "$DESTDIR/usr/share/applications/kcm_faceunlock.desktop" packaging/kde-face \
     packaging/*.policy packaging/*.service packaging/*.timer models.sha256 README.md "$package/"

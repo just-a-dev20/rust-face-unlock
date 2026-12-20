@@ -1,0 +1,155 @@
+--- a/greeter/pamauthenticators.h
++++ b/greeter/pamauthenticators.h
+@@ -43,6 +43,9 @@
+
+     Q_PROPERTY(AuthenticatorsState state READ state NOTIFY stateChanged)
+
++    Q_PROPERTY(bool automaticFace READ automaticFace CONSTANT)
++    Q_PROPERTY(QString faceStatus READ faceStatus NOTIFY faceStatusChanged)
++    Q_PROPERTY(bool scanningFace READ scanningFace NOTIFY faceStatusChanged)
+     Q_PROPERTY(bool hadPrompt READ hadPrompt NOTIFY hadPromptChanged)
+     Q_PROPERTY(Authenticator authenticator MEMBER m_authenticator NOTIFY authenticatorChanged)
+
+@@ -67,6 +70,12 @@
+
+     AuthenticatorsState state() const;
+     Q_SIGNAL void stateChanged();
++    bool automaticFace() const;
++    QString faceStatus() const;
++    bool scanningFace() const;
++    Q_SIGNAL void faceStatusChanged();
++    Q_INVOKABLE void startFace();
++    Q_INVOKABLE void stopFace();
+     Q_INVOKABLE void startAuthenticating();
+     Q_INVOKABLE void stopAuthenticating();
+
+--- a/greeter/pamauthenticators.cpp
++++ b/greeter/pamauthenticators.cpp
+@@ -8,9 +8,11 @@
+ #include <QDebug>
+ #include <QMetaEnum>
+ #include <QTimer>
++#include <QPointer>
+ #include <QtConcurrent/QtConcurrentRun>
+ #include <algorithm>
+
++#include <KLocalizedString>
+ #include <KConfig>
+ #include <KConfigGroup>
+ #include <KSharedConfig>
+@@ -29,6 +31,9 @@
+     std::unique_ptr<PamAuthenticator> m_fingerprintAuthenticator = nullptr;
+     std::optional<bool> m_fingerprintAvailable;
+     AuthenticatorsState state = AuthenticatorsState::Idle;
++    QPointer<PamAuthenticator> face;
++    QString faceStatus;
++    bool scanningFace = false;
+     bool graceLocked = false;
+     bool hadPrompt = false;
+     /*! Whether the authenticators is locked. This only turns false if any authenticator reports succeeded */
+@@ -54,7 +59,8 @@
+     bool ok = false;
+     const auto authenticator = static_cast<Authenticator>(authenticators.keysToValue(authenticatorKey.toUtf8().constData(), &ok));
+     // The last used authenticator may have been disabled since, or the entry may be bogus.
+-    if (!ok || !PAMAuthenticatorModel::instance()->isEnabled(authenticator)) {
++    if (!ok || !PAMAuthenticatorModel::instance()->isEnabled(authenticator)
++        || (authenticator == Authenticator::Face && automaticFace())) {
+         return Authenticator::Regular;
+     }
+     return authenticator;
+@@ -79,6 +85,70 @@
+     return d->state;
+ }
+
++bool PamAuthenticators::automaticFace() const
++{
++    return PAMAuthenticatorModel::instance()->isEnabled(Authenticator::Face)
++        && KConfig(u"kscreenlockerrc"_s).group(u"Authenticators"_s).readEntry("AutomaticFace", false);
++}
++
++QString PamAuthenticators::faceStatus() const
++{
++    return d->faceStatus;
++}
++
++bool PamAuthenticators::scanningFace() const
++{
++    return d->scanningFace;
++}
++
++void PamAuthenticators::stopFace()
++{
++    if (!d->face) {
++        return;
++    }
++    auto face = d->face.data();
++    d->face = nullptr;
++    face->disconnect(this);
++    face->cancel();
++    face->deleteLater();
++    d->scanningFace = false;
++    d->faceStatus.clear();
++    Q_EMIT faceStatusChanged();
++}
++
++// Only on reveal/resume, never on the greeter's one-second authentication heartbeat.
++void PamAuthenticators::startFace()
++{
++    if (!automaticFace() || d->face || !d->locked || d->graceLocked || m_authenticator != Authenticator::Regular) {
++        return;
++    }
++    auto face = new PamAuthenticator(KSCREENLOCKER_PAM_FACE_SERVICE, m_loginName, PamAuthenticator::Face, this);
++    d->face = face;
++    d->scanningFace = true;
++    d->faceStatus = i18n("Looking for you…");
++    connect(face, &PamAuthenticator::readyChanged, this, [face] { face->tryUnlock(); }, Qt::SingleShotConnection);
++    connect(face, &PamAuthenticator::infoMessage, this, [this](const QString &message) {
++        d->faceStatus = message;
++        Q_EMIT faceStatusChanged();
++    });
++    const auto failed = [this] {
++        d->scanningFace = false;
++        d->faceStatus = i18n("Face unlock unavailable. Enter your password.");
++        Q_EMIT faceStatusChanged();
++    };
++    connect(face, &PamAuthenticator::failed, this, failed);
++    connect(face, &PamAuthenticator::availableChanged, this, failed);
++    connect(face, &PamAuthenticator::succeeded, this, [this] {
++        if (!d->locked || d->graceLocked || !d->scanningFace) {
++            return;
++        }
++        d->locked = false;
++        d->hadPrompt = true;
++        Q_EMIT succeeded();
++    });
++    Q_EMIT faceStatusChanged();
++}
++
+ void PamAuthenticators::startAuthenticating()
+ {
+     if (d->graceLocked) {
+@@ -98,6 +168,7 @@
+
+ void PamAuthenticators::stopAuthenticating()
+ {
++    stopFace();
+     qCDebug(KSCREENLOCKER_GREET) << "PamAuthenticators: stopping authenticators";
+     if (d->m_activeAuthenticator) {
+         d->m_activeAuthenticator->cancel();
+@@ -120,6 +191,7 @@
+
+ void PamAuthenticators::onAuthenticatorChanged()
+ {
++    stopFace();
+     qCWarning(KSCREENLOCKER_GREET) << "PamAuthenticators: Authenticator changed to" << m_authenticator;
+     if (d->m_activeAuthenticator) {
+         // Be careful with disconnect. Disconnecting the QDBusConnections can cause confusion for Qt leading to crashes.
+@@ -334,5 +406,8 @@
+
+ void PamAuthenticators::setGraceLocked(bool b)
+ {
++    if (b) {
++        stopFace();
++    }
+     d->graceLocked = b;
+ }

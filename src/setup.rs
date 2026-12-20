@@ -1,6 +1,9 @@
-//! Settings module protocol. Only state and a successfully tested digest are
-//! returned as JSON. Camera instructions are flushed as individual text lines.
-use std::process::Command;
+//! State and tested digest are JSON. Preview frames use an @frame prefix,
+//! and instructions are flushed as individual text lines.
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
@@ -11,12 +14,17 @@ use crate::{
     verify_profile,
 };
 
+fn provisioned() -> Result<bool> {
+    Ok(!pam_service::native()? || approval_path().with_extension("json").try_exists()?)
+}
+
 fn state(store: &Store) -> Result<()> {
     let path = store.path();
     let present = path.is_symlink() || path.try_exists()?;
     let mut state = json!({
         "cameras": camera::choices(),
         "present": present,
+        "orphan": !present && (approval_path().try_exists()? || approval_path().with_extension("json").try_exists()?),
         "approved": false,
         "installed": false
     });
@@ -27,7 +35,8 @@ fn state(store: &Store) -> Result<()> {
     if present {
         match store.load() {
             Ok(checked) => {
-                state["approved"] = checked.check_approval().is_ok().into();
+                state["approved"] =
+                    (checked.check_approval().is_ok() && provisioned().unwrap_or(false)).into();
                 state["devices"] = json!(checked.profile.devices);
             }
             Err(err) => state["problem"] = err.to_string().into(),
@@ -37,17 +46,25 @@ fn state(store: &Store) -> Result<()> {
     Ok(())
 }
 
-fn authorize(args: &[&str]) -> Result<()> {
-    let status = Command::new("/usr/bin/pkexec")
+fn authorize(args: &[&str], profile: &[u8]) -> Result<()> {
+    let mut child = Command::new("/usr/bin/pkexec")
         .args([
             "--disable-internal-agent",
             "/usr/local/libexec/rust-face-unlock-admin",
         ])
         .args(args)
-        .status()
+        .stdin(Stdio::piped())
+        .spawn()
         .context("Polkit konnte nicht gestartet werden")?;
+    // Never put biometric data in argv, the environment or a temporary path.
+    let sent = child
+        .stdin
+        .take()
+        .context("Keine Eingabe")?
+        .write_all(profile);
+    let status = child.wait()?;
     match status.code() {
-        Some(0) => Ok(()),
+        Some(0) => Ok(sent?),
         Some(126) => bail!("Autorisierung abgebrochen."),
         _ => bail!("Administrative Freigabe fehlgeschlagen."),
     }
@@ -56,10 +73,10 @@ fn authorize(args: &[&str]) -> Result<()> {
 pub fn run(store: &Store, args: &[String]) -> Result<()> {
     match args {
         [op] if op == "state" => state(store),
-        [op, rgb, ir] if op == "enroll" => enroll(store, rgb.parse()?, ir.parse()?),
+        [op, rgb, ir] if op == "enroll" => enroll(store, rgb.parse()?, ir.parse()?, true),
         [op] if op == "verify" => {
             let checked = store.load()?;
-            verify_profile(&checked.profile)?;
+            verify_profile(&checked.profile, true)?;
             println!("{}", json!({"tested": checked.digest}));
             Ok(())
         }
@@ -69,21 +86,26 @@ pub fn run(store: &Store, args: &[String]) -> Result<()> {
                 *tested == checked.digest,
                 "Das Profil hat sich geändert. Bitte erneut testen."
             );
-            if !pam_service::installed()? || checked.check_approval().is_err() {
-                authorize(&["approve", tested])?;
+            if !pam_service::installed()? || checked.check_approval().is_err() || !provisioned()? {
+                authorize(&["approve", tested], &checked.bytes)?;
             }
             let current = store.load()?;
             ensure!(
-                current.digest == *tested && pam_service::installed()?,
+                current.digest == *tested && pam_service::installed()? && provisioned()?,
                 "Profil oder PAM-Dienst geändert."
             );
             current.check_approval()
         }
         [op] if op == "remove" => {
-            if approval_path().try_exists()? {
-                authorize(&["revoke"])?;
+            if approval_path().try_exists()?
+                || approval_path().with_extension("json").try_exists()?
+            {
+                authorize(&["revoke"], &[])?;
             }
-            store.remove()
+            if store.path().is_symlink() || store.path().try_exists()? {
+                store.remove()?;
+            }
+            Ok(())
         }
         _ => bail!("Unbekannte Einrichtungsaktion"),
     }

@@ -1,0 +1,82 @@
+--- a/desktoppackage/contents/lockscreen/LockScreenUi.qml
++++ b/desktoppackage/contents/lockscreen/LockScreenUi.qml
+@@ -126,7 +126,13 @@
+     Connections {
+         target: sessionManagement
+         function onAboutToSuspend() {
++            lockScreenRoot.uiVisible = false;
+             root.clearPassword();
++        }
++        function onResumingFromSuspend() {
++            if (authenticator.automaticFace && (activeScreenMonitor.active || lockScreenRoot.Window.window.active)) {
++                lockScreenRoot.uiVisible = true;
++            }
+         }
+     }
+
+@@ -166,6 +172,9 @@
+             }
+             if (uiVisible) {
+                 authenticator.startAuthenticating();
++                if (authenticator.automaticFace && !mainBlock.mainPasswordBox.text.length) {
++                    authenticator.startFace();
++                }
+             } else {
+                 authenticator.stopAuthenticating();
+             }
+@@ -213,7 +222,7 @@
+         }
+         Timer {
+             id: fadeoutTimer
+-            interval: 10000
++            interval: authenticator.scanningFace ? 17000 : 10000
+             onTriggered: {
+                 if (!lockScreenRoot.blockUI) {
+                     mainBlock.mainPasswordBox.showPassword = false;
+--- a/desktoppackage/contents/lockscreen/MainBlock.qml
++++ b/desktoppackage/contents/lockscreen/MainBlock.qml
+@@ -56,6 +56,31 @@
+     }
+
+     RowLayout {
++        Layout.alignment: Qt.AlignHCenter
++        visible: !!authenticator.faceStatus
++
++        Kirigami.Icon {
++            id: faceIcon
++            source: "edit-image-face-detect-symbolic"
++            implicitWidth: Kirigami.Units.iconSizes.medium
++            implicitHeight: implicitWidth
++            SequentialAnimation on opacity {
++                running: !!authenticator.scanningFace
++                loops: Animation.Infinite
++                NumberAnimation { from: 1; to: 0.35; duration: 650 }
++                NumberAnimation { from: 0.35; to: 1; duration: 650 }
++                onStopped: faceIcon.opacity = 1
++            }
++        }
++        PlasmaComponents3.Label {
++            text: authenticator.faceStatus || ""
++            textFormat: Text.PlainText
++            wrapMode: Text.Wrap
++            Layout.fillWidth: true
++        }
++    }
++
++    RowLayout {
+         id: passwordLayout
+         Layout.fillWidth: true
+
+@@ -73,6 +98,12 @@
+             // but here we are using to wake out of screensaver mode
+             // We need to explicitly disable cursor flashing to avoid unnecessary renders
+             cursorVisible: visible
++
++            onTextChanged: {
++                if (text.length && authenticator.automaticFace) {
++                    authenticator.stopFace();
++                }
++            }
+
+             onAccepted: {
+                 if (sessionManager.lockScreenUiVisible) {

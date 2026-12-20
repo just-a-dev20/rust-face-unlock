@@ -131,6 +131,12 @@ plugin_dir() {
 link_files() {
     local target source
     while read -r source target; do
+        # Older signed releases only support the original pam_exec path.
+        if [[ $1 == apply && ! -f $current/pam_rust_face_unlock.so ]]; then
+            case "$source" in
+                pam_rust_face_unlock.so|rust-face-unlock.conf|rust-face-unlock.service|rust-face-unlock.socket) continue ;;
+            esac
+        fi
         if [[ $action == --uninstall ]]; then
             if [[ $(readlink "$target" || :) == "$current/$source" ]]; then rm -- "$target"; fi
         else
@@ -145,6 +151,10 @@ link_files() {
     done <<LINKS
 rust-face-unlock /usr/local/bin/rust-face-unlock
 rust-face-unlock-admin /usr/local/libexec/rust-face-unlock-admin
+pam_rust_face_unlock.so /usr/local/lib/security/pam_rust_face_unlock.so
+rust-face-unlock.conf /usr/lib/sysusers.d/rust-face-unlock.conf
+rust-face-unlock.service /etc/systemd/system/rust-face-unlock.service
+rust-face-unlock.socket /etc/systemd/system/rust-face-unlock.socket
 models /usr/local/share/rust-face-unlock
 kcm_faceunlock.so $plugins/kcm_faceunlock.so
 kcm_faceunlock.desktop /usr/share/applications/kcm_faceunlock.desktop
@@ -157,12 +167,23 @@ install_timer() {
     install -m644 "$current/$unit.service" "$current/$unit.timer" /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable --now "$unit.timer"
+    if [[ -f $current/pam_rust_face_unlock.so ]]; then
+        systemd-sysusers rust-face-unlock.conf
+        systemctl enable --now rust-face-unlock.socket
+        systemctl try-restart rust-face-unlock.service
+    fi
 }
 
 uninstall() {
     [[ -f $current/VERSION && -f $base/plugins ]] || fail "Keine verwaltete Installation."
     systemctl disable --now "$unit.timer"
-    if cmp -s "$current/kde-face" /etc/pam.d/kde-face; then rm /etc/pam.d/kde-face; fi
+    if [[ $(readlink /etc/systemd/system/rust-face-unlock.socket || :) == "$current/rust-face-unlock.socket" ]]; then
+        systemctl disable --now rust-face-unlock.socket
+        systemctl stop rust-face-unlock.service
+    fi
+    if cmp -s "$current/kde-face" /etc/pam.d/kde-face || cmp -s "$current/kde-face-native" /etc/pam.d/kde-face; then
+        rm /etc/pam.d/kde-face
+    fi
     plugins=$(cat "$base/plugins")
     link_files remove
     rm -f "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer"
@@ -215,6 +236,9 @@ main() {
         printf '%s\n' "$plugins" > "$base/plugins"
         link_files apply
         install_timer
+    elif [[ $(readlink /etc/systemd/system/rust-face-unlock.service || :) == "$current/rust-face-unlock.service" ]]; then
+        systemctl daemon-reload
+        systemctl try-restart rust-face-unlock.service
     fi
     rm -f -- "$base/uid" # No longer needed since v0.1.1.
     echo "Installiert. KDE-Systemeinstellungen neu öffnen → Gesichtsentsperrung."

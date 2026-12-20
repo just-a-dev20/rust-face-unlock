@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod camera;
+mod daemon;
 mod pam_service;
+mod preview;
 mod profile;
 mod recognition;
 mod setup;
@@ -41,21 +43,29 @@ fn prompt(message: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify(engine: &FaceEngine, cameras: &mut Cameras, face: &Template) -> Result<()> {
+fn verify(
+    engine: &FaceEngine,
+    cameras: &mut Cameras,
+    face: &Template,
+    mut report: impl FnMut(&str) -> Result<()>,
+    mut frame: impl FnMut(&facecore::BgrImage) -> Result<()>,
+) -> Result<()> {
     let left = getrandom::u32().map_err(|_| anyhow::anyhow!("Keine Zufallsquelle"))? & 1 == 0;
     let mut challenge = Challenge::new(left);
     let mut stage = Stage::Center;
-    prompt(challenge.prompt())?;
+    report(challenge.prompt())?;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let observation = recognition::observe(engine, cameras.capture(engine)?)?;
+        let images = cameras.capture(engine)?;
+        frame(&images.0)?;
+        let observation = recognition::observe(engine, images)?;
         ensure!(
             Instant::now() < deadline,
             "Zeit abgelaufen. Beleuchtung und beide Kameras prüfen."
         );
         let next = challenge.advance(face, observation)?;
         if next != stage {
-            prompt(challenge.prompt())?;
+            report(challenge.prompt())?;
             stage = next;
         }
         if stage == Stage::Done {
@@ -64,14 +74,19 @@ fn verify(engine: &FaceEngine, cameras: &mut Cameras, face: &Template) -> Result
     }
 }
 
-fn verify_profile(profile: &Profile) -> Result<()> {
+fn verify_profile(profile: &Profile, preview: bool) -> Result<()> {
     let devices = &profile.devices;
     let mut cameras = Cameras::start(devices.rgb.index, devices.ir.index, Some(devices))?;
     let engine = recognition::load(Path::new(MODELS))?;
-    verify(&engine, &mut cameras, &profile.face)
+    verify(&engine, &mut cameras, &profile.face, prompt, |rgb| {
+        if preview {
+            preview::frame(rgb, 5)?;
+        }
+        Ok(())
+    })
 }
 
-fn enroll(store: &Store, rgb: usize, ir: usize) -> Result<()> {
+fn enroll(store: &Store, rgb: usize, ir: usize, preview: bool) -> Result<()> {
     store.prepare()?;
     let mut cameras = Cameras::start(rgb, ir, None)?;
     let engine = recognition::load(Path::new(MODELS))?;
@@ -83,14 +98,23 @@ fn enroll(store: &Store, rgb: usize, ir: usize) -> Result<()> {
             Instant::now() < deadline,
             "Kein stabiles Gesicht in beiden Kameras. IR-Beleuchtung prüfen."
         );
-        if let Some(sample) = recognition::observe(&engine, cameras.capture(&engine)?)?
+        let images = cameras.capture(&engine)?;
+        if preview {
+            preview::frame(&images.0, enrollment.count())?;
+        }
+        if let Some(sample) = recognition::observe(&engine, images)?
             && let Some(face) = enrollment.add(sample)?
         {
             break face;
         }
     };
     prompt("Bitte das neue Profil mit einer Kopfbewegung bestätigen.")?;
-    verify(&engine, &mut cameras, &face)?;
+    verify(&engine, &mut cameras, &face, prompt, |rgb| {
+        if preview {
+            preview::frame(rgb, 5)?;
+        }
+        Ok(())
+    })?;
     store.save(&Profile {
         devices: cameras.devices(),
         face,
@@ -124,6 +148,9 @@ fn run(args: &[String], pam: bool) -> Result<()> {
     {
         prctl::set_no_new_privs()?;
     }
+    if args == ["serve"] {
+        return daemon::run();
+    }
     let user = User::from_uid(uid)?.context("Unbekannter Benutzer")?;
     if pam {
         check_pam(
@@ -142,13 +169,14 @@ fn run(args: &[String], pam: bool) -> Result<()> {
             &store,
             rgb.parse().context("RGB-Index")?,
             ir.parse().context("IR-Index")?,
+            false,
         ),
         [cmd] if pam || cmd == "verify" => {
             let checked = store.load()?;
             if pam {
                 checked.check_approval()?;
             }
-            verify_profile(&checked.profile)?;
+            verify_profile(&checked.profile, false)?;
             if !pam && checked.check_approval().is_err() {
                 println!(
                     "Zum Freigeben dieses geprüften Profils für KDE ausführen\n{}",
@@ -171,6 +199,12 @@ fn run(args: &[String], pam: bool) -> Result<()> {
             Ok(())
         }
         [cmd] if cmd == "remove" => {
+            if profile::approval_path()
+                .with_extension("json")
+                .try_exists()?
+            {
+                bail!("Systemprofil vorhanden. Bitte in den Systemeinstellungen löschen.");
+            }
             store.remove()?;
             prompt("Profil gelöscht.")
         }

@@ -16,6 +16,9 @@ KCM.SimpleKCM {
     property string error: ""
     property bool faceEnabled: false
     property bool loaded: false
+    property string preview: ""
+    property int accepted: 0
+    readonly property int step: !info.present ? 1 : tested || active ? 3 : 2
     readonly property bool busy: operation !== ""
     readonly property bool scanning: operation === "enroll" || operation === "verify"
     readonly property bool active: faceEnabled && !!info.approved && !!info.installed
@@ -52,6 +55,8 @@ KCM.SimpleKCM {
     function complete(data, failure) {
         const action = operation
         operation = ""
+        preview = ""
+        accepted = 0
         if (failure) {
             notice = ""
             error = failure
@@ -89,6 +94,12 @@ KCM.SimpleKCM {
 
     Connections {
         target: kcm
+        function onFrame(count, source) {
+            if (root.scanning) {
+                root.accepted = count
+                root.preview = source
+            }
+        }
         function onInstruction(message) { root.notice = message }
         function onCompleted(data, error) { root.complete(data, error) }
     }
@@ -147,92 +158,127 @@ KCM.SimpleKCM {
                 }
             }
 
-            Kirigami.Separator {
+            Controls.ProgressBar {
+                visible: root.loaded && !root.active && !root.info.problem
                 Layout.fillWidth: true
-                Layout.topMargin: Kirigami.Units.largeSpacing
-                Layout.bottomMargin: Kirigami.Units.largeSpacing
+                from: 0
+                to: 3
+                value: root.step
+                Accessible.name: "Schritt " + root.step + " von 3"
             }
 
-            RowLayout {
+            ColumnLayout {
+                visible: !root.scanning
                 Layout.fillWidth: true
-                Kirigami.Heading {
-                    level: 3
+                spacing: Kirigami.Units.largeSpacing
+                Kirigami.Separator {
                     Layout.fillWidth: true
-                    text: "Kameras"
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    Layout.bottomMargin: Kirigami.Units.largeSpacing
                 }
-                Controls.ToolButton {
-                    text: "Aktualisieren"
-                    icon.name: "view-refresh"
-                    enabled: !root.busy
-                    onClicked: {
-                        root.notice = ""
-                        root.error = ""
-                        root.tested = ""
-                        root.refresh()
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Kirigami.Heading {
+                        level: 3
+                        Layout.fillWidth: true
+                        text: root.info.present ? "Kameras" : "1 von 3 · Kameras auswählen"
+                    }
+                    Controls.ToolButton {
+                        text: "Aktualisieren"
+                        icon.name: "view-refresh"
+                        enabled: !root.busy
+                        onClicked: {
+                            root.notice = ""
+                            root.error = ""
+                            root.tested = ""
+                            root.refresh()
+                        }
                     }
                 }
-            }
 
-            GridLayout {
-                Layout.fillWidth: true
-                columns: width < Kirigami.Units.gridUnit * 22 ? 1 : 2
-                columnSpacing: Kirigami.Units.largeSpacing
-                visible: root.loaded && !root.info.problem
-                Controls.Label { text: "Farbe (RGB)" }
-                CameraPicker {
-                    id: rgb
-                    roleName: "RGB"
-                    Accessible.name: "Farbkamera"
-                    visible: !root.info.present
-                }
-                Controls.Label {
-                    visible: !!root.info.devices
+                GridLayout {
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: visible ? root.info.devices.rgb.card + " · /dev/video" + root.info.devices.rgb.index : ""
+                    columns: width < Kirigami.Units.gridUnit * 22 ? 1 : 2
+                    columnSpacing: Kirigami.Units.largeSpacing
+                    visible: root.loaded && !root.info.problem
+                    Controls.Label { text: "Farbe (RGB)" }
+                    CameraPicker {
+                        id: rgb
+                        roleName: "RGB"
+                        Accessible.name: "Farbkamera"
+                        visible: !root.info.present
+                    }
+                    Controls.Label {
+                        visible: !!root.info.devices
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: visible ? root.info.devices.rgb.card + " · /dev/video" + root.info.devices.rgb.index : ""
+                    }
+                    Controls.Label { text: "Infrarot (IR)" }
+                    CameraPicker {
+                        id: ir
+                        roleName: "IR"
+                        Accessible.name: "Infrarotkamera"
+                        visible: !root.info.present
+                    }
+                    Controls.Label {
+                        visible: !!root.info.devices
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: visible ? root.info.devices.ir.card + " · /dev/video" + root.info.devices.ir.index : ""
+                    }
                 }
-                Controls.Label { text: "Infrarot (IR)" }
-                CameraPicker {
-                    id: ir
-                    roleName: "IR"
-                    Accessible.name: "Infrarotkamera"
-                    visible: !root.info.present
+
+                Hint {
+                    visible: root.loaded && !root.info.present
+                    text: "Prüfe, ob das zweite Gerät tatsächlich eine IR-Kamera ist. Das Graustufenformat allein belegt das nicht."
                 }
-                Controls.Label {
-                    visible: !!root.info.devices
+
+                Kirigami.InlineMessage {
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: visible ? root.info.devices.ir.card + " · /dev/video" + root.info.devices.ir.index : ""
+                    visible: root.loaded && (!!root.info.problem || !!root.info.conflict || (!root.info.present && !root.ready))
+                    type: Kirigami.MessageType.Warning
+                    text: root.info.problem || root.info.conflict ||
+                          (rgb.count && ir.count ? "Wähle zwei verschiedene Geräte aus."
+                           : "Zwei Kameras mit passenden Formaten und Zugriffsrechten sind erforderlich. Prüfe die Geräte und klicke auf „Aktualisieren“.")
                 }
-            }
 
-            Hint {
-                visible: root.loaded && !root.info.present
-                text: "Prüfe, ob das zweite Gerät tatsächlich eine IR-Kamera ist. Das Graustufenformat allein belegt das nicht."
-            }
+                Kirigami.Separator {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    Layout.bottomMargin: Kirigami.Units.largeSpacing
+                }
 
-            Kirigami.InlineMessage {
-                Layout.fillWidth: true
-                visible: root.loaded && (!!root.info.problem || !!root.info.conflict || (!root.info.present && !root.ready))
-                type: Kirigami.MessageType.Warning
-                text: root.info.problem || root.info.conflict ||
-                      (rgb.count && ir.count ? "Wähle zwei verschiedene Geräte aus."
-                       : "Zwei Kameras mit passenden Formaten und Zugriffsrechten sind erforderlich. Prüfe die Geräte und klicke auf „Aktualisieren“.")
             }
-
-            Kirigami.Separator {
-                Layout.fillWidth: true
-                Layout.topMargin: Kirigami.Units.largeSpacing
-                Layout.bottomMargin: Kirigami.Units.largeSpacing
-            }
-
             Kirigami.Heading {
                 level: 3
-                text: "Gesichtsprofil"
+                text: root.active ? "Gesichtsprofil" : root.step === 1 ? "Gesicht aufnehmen"
+                      : root.step === 2 ? "2 von 3 · Erkennung testen" : "3 von 3 · Freigabe bestätigen"
+            }
+            Image {
+                visible: root.scanning && source.toString() !== ""
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 11
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 16
+                source: root.preview
+                fillMode: Image.PreserveAspectFit
+                mirror: true
+                cache: false
+                Accessible.name: "Live-Vorschau der Farbkamera"
+            }
+            Controls.ProgressBar {
+                Layout.fillWidth: true
+                visible: root.operation === "enroll"
+                from: 0
+                to: 5
+                value: root.accepted
+                Accessible.name: root.accepted + " von 5 Bildpaaren erfasst"
             }
             Hint {
+                visible: !root.scanning
                 text: !root.info.present ? "Schau allein in beide Kameras und folge den Hinweisen. Gespeichert werden nur Merkmale und Gerätekennungen, keine Bilder."
                       : root.active ? "Um die Kameras zu wechseln, lösche das Profil und richte es erneut ein."
                       : "Teste die Erkennung vor der Aktivierung. Drehe den Kopf erst, wenn du dazu aufgefordert wirst."
@@ -302,11 +348,27 @@ KCM.SimpleKCM {
                     onClicked: root.setEnabled(false)
                 }
                 Controls.Button {
-                    visible: !!root.info.present
-                    text: "Profil löschen …"
+                    visible: !!root.info.present || !!root.info.orphan
+                    text: root.info.orphan ? "Freigabe widerrufen …" : "Profil löschen …"
                     icon.name: "edit-delete"
                     onClicked: removeDialog.open()
                 }
+            }
+            Controls.CheckBox {
+                visible: root.active && !root.scanning
+                enabled: !root.busy
+                text: "Beim Aufwecken automatisch nach meinem Gesicht suchen"
+                checked: kcm.automatic()
+                onToggled: {
+                    if (!kcm.setAutomatic(checked)) {
+                        checked = kcm.automatic()
+                        root.error = "Die automatische Erkennung konnte nicht gespeichert werden."
+                    }
+                }
+            }
+            Hint {
+                visible: root.active && !root.scanning
+                text: "Benötigt die Plasma-Erweiterung für parallele Anmeldung. Ohne Erweiterung wählst du am Sperrbildschirm „Gesicht“."
             }
             Hint {
                 Layout.topMargin: Kirigami.Units.largeSpacing
@@ -320,7 +382,7 @@ KCM.SimpleKCM {
         title: "Gesichtsentsperrung aktivieren?"
         subtitle: "Benötigt KScreenLocker mit separater Gesichtsanmeldung (kde-face, z. B. Plasma 6.8). " +
                   (root.info.installed ? "" : "Der PAM-Dienst kde-face wird systemweit hinzugefügt. ") +
-                  "Nur dein geprüftes Profil wird freigegeben. Die Passwortanmeldung bleibt verfügbar."
+                  "Der Systemdienst erhält eine geschützte Kopie deines geprüften Profils, falls er eingerichtet ist. Die Passwortanmeldung bleibt verfügbar."
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         onAccepted: root.start("activate", [root.tested])
     }

@@ -1,0 +1,2 @@
+#%PAM-1.0
+auth required /usr/local/lib/security/pam_rust_face_unlock.so
