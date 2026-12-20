@@ -8,10 +8,11 @@ nur eines der beiden Gesichter, verweigert das Programm die Freigabe. Die
 Passwortanmeldung von Plasma bleibt separat verfügbar.
 
 Die Kameraaufnahme, Bildverarbeitung, ONNX-Inferenz, Profilverwaltung und
-Prüfung laufen lokal in Rust. Der separate PAM-Dienst `kde-face` startet das
-Programm über [pam_exec](https://man7.org/linux/man-pages/man8/pam_exec.8.html)
-mit den Rechten des angemeldeten Benutzers. Die Kameras werden nur bei Bedarf geöffnet.
-Es gibt keine Anbindung an SDDM, SSH oder sudo.
+Prüfung laufen lokal in Rust. Der separate PAM-Dienst `kde-face` nutzt wahlweise einen
+systemd-Dienst mit eigenem PAM-Modul oder den bisherigen Helfer über
+[pam_exec](https://man7.org/linux/man-pages/man8/pam_exec.8.html).
+Die [automatische Suche mit paralleler Passworteingabe](#automatische-erkennung-und-passwort-gleichzeitig)
+benötigt die mitgelieferten Plasma-Patches.
 
 ## Automatische Installation und Updates
 
@@ -193,6 +194,102 @@ Freigabe bleiben erhalten. **Profil löschen** entfernt beides nach Bestätigung
 Der systemweite PAM-Dienst bleibt für andere Konten verfügbar. Diese
 Schritte ersetzen die manuelle Einrichtung unten.
 
+## Automatische Erkennung und Passwort gleichzeitig
+
+Für die automatische Suche beim Aufwecken sind **zwei Änderungen an Plasma 6.8**
+nötig. Das Installationsskript ersetzt keine KDE-Pakete. Ohne diese Änderungen
+bleibt die Auswahl „Gesicht“ im normalen Sperrbildschirm erhalten.
+
+1. Baue die Pakete deiner Distribution für KScreenLocker und plasma-desktop
+   mit den folgenden Patches neu. Wende jeden Patch im richtigen Quellbaum
+   vor dem Build an. Die Patches beziehen sich auf die Zweige
+   [KScreenLocker](https://github.com/KDE/kscreenlocker/tree/Plasma/6.8)
+   und [plasma-desktop](https://github.com/KDE/plasma-desktop/tree/Plasma/6.8).
+   Verwende auf einem Testsystem beide passenden Pakete und das
+   Plasma-Standarddesign. Halte eine zweite Sitzung zur Wiederherstellung bereit.
+
+   ```sh
+   # Aus dem Verzeichnis dieses Projekts mit zwei Plasma-Quellbäumen
+   patch -d /pfad/zu/kscreenlocker -p1 < plasma/kscreenlocker.patch
+   patch -d /pfad/zu/plasma-desktop -p1 < plasma/plasma-desktop.patch
+   ```
+
+2. Aktiviere nach erfolgreichem Profiltest **Beim Aufwecken automatisch nach
+   meinem Gesicht suchen**. Der Schalter setzt `[Authenticators] AutomaticFace`
+   in `kscreenlockerrc`. Er ist standardmäßig aus. Wähle die Passwortmethode,
+   falls zuletzt eine Smartcard oder ein Fingerabdruck ausgewählt war.
+3. Sperre den Bildschirm und blende das Passwortfeld ein oder wecke den
+   Rechner aus dem Ruhezustand. Die zusätzliche Prüfung startet einmal,
+   zeigt den aktuellen Hinweis und verlangt weiterhin die zufällige Kopfdrehung.
+   Tippen, Ausblenden, Methodenwechsel und Suspend beenden den Versuch.
+   Prüfe auch das Entsperren mit Passwort bei verdeckter oder fehlender Kamera.
+
+### Systemdienst
+
+Neue Binärinstallationen mit dem nativen PAM-Modul richten den Socket ein.
+Nach einem automatischen Update von 0.1.1 das neue Installationsskript einmal
+manuell ausführen. Für einen manuellen Build zusätzlich zu den KCM-Paketen
+unter Debian folgende Befehle verwenden.
+
+```sh
+sudo apt install libpam0g-dev libsystemd-dev
+make models kcm pam
+sudo make install-kcm install-service
+systemctl status rust-face-unlock.socket
+```
+
+Bei der ersten Aktivierung ohne vorhandene PAM-Regel wählt das Modul den
+nativen Dienst, wenn Socket und PAM-Modul installiert sind. Ein bereits
+eingerichtetes `kde-face` bleibt unverändert. Für die Umstellung zuerst bei
+**allen** betroffenen Konten die Gesichtsanmeldung deaktivieren. Nur wenn
+`cmp packaging/kde-face /etc/pam.d/kde-face` die alte Projektdatei bestätigt,
+diese mit `sudo make uninstall-pam` entfernen. Danach jedes Profil in den
+Systemeinstellungen erneut testen und aktivieren. CLI und `make install-pam`
+richten weiterhin die ursprüngliche Variante mit `pam_exec` ein.
+
+Der Socket `/run/rust-face-unlock.sock` startet `rust-face-unlock serve` mit
+eigenem Dienstkonto und Videozugriff. Die Modelle bleiben im Speicher. Die
+Kameras öffnen sich nur für einen Versuch. Der Dienst prüft die lokale
+Peer-UID, für die Bildschirmsperre auch das aktive Konto an `seat0`. Prozesse
+dieses Kontos können ebenfalls einen Versuch anfordern. Nach drei erfolglosen
+Versuchen in 30 Sekunden müssen ältere Versuche aus dem Zeitfenster fallen.
+Ein Neustart des Dienstes löscht die Zähler. Die Passwortmethode bleibt verfügbar.
+
+Bei der Freigabe wird eine **unverschlüsselte** Kopie des geprüften Profils
+unter `/etc/rust-face-unlock/<UID>.json` angelegt (root, Dienstgruppe, 0640).
+Der Dienst liest keine Dateien im Home-Verzeichnis und prüft die Freigabe
+vor und nach dem Vergleich. Die Einrichtung überträgt verkleinerte RGB-Bilder
+nur über die lokale Pipe an das Einstellungsmodul. Das Löschen der Datei im
+Home-Verzeichnis allein widerruft die Kopie nicht. **Profil löschen** entfernt
+auch die Systemkopie und alle Freigaben. Vor einem Kontowechsel oder einer
+Wiedervergabe der UID die Daten unbedingt entfernen.
+
+### Optionale lokale Anmeldung und sudo
+
+Nur für Tests auf einem separaten System. Diese Optionen sind standardmäßig
+aus. Weder der Installer noch die Einstellungen ändern die PAM-Regeln für
+andere Dienste. Für jeden gewünschten Einsatz braucht es **beide** Freigaben.
+
+- Ein Administrator erlaubt genau das getestete Profil. Dazu die bestehende
+  root-eigene Datei `/etc/rust-face-unlock/<UID>.sha256` im selben Verzeichnis
+  als `<UID>.login` bzw. `<UID>.sudo` kopieren. Zum Widerruf die jeweilige
+  Kopie löschen. Nach einem Profilwechsel stimmt die alte Prüfsumme nicht mehr.
+- In der lokalen PAM-Konfiguration des jeweiligen Dienstes das Modul als
+  alternative Authentifizierung einbinden. Für `sddm` oder `plasmalogin`
+  lautet der Aufruf `/usr/local/lib/security/pam_rust_face_unlock.so login`,
+  für `sudo` entsprechend `/usr/local/lib/security/pam_rust_face_unlock.so sudo`.
+  Den Kontrollfluss des Distributionsstapels prüfen. Pflichtprüfungen wie
+  Kontosperren und zusätzliche Faktoren müssen erhalten bleiben. Bei einem
+  Fehler muss der reguläre Passwortpfad erreichbar sein. Keine globalen Regeln
+  ändern. Vor der Deinstallation diese Einträge wieder entfernen.
+
+Die Prüfung beginnt erst, wenn der Anmeldebildschirm PAM für das ausgewählte
+Konto aufruft. Die Oberfläche muss PAM-Hinweise darstellen können. Das Modul
+liefert kein Passwort für verschlüsselte Home-Verzeichnisse oder KWallet.
+Bei sudo müssen Aufrufer, Ziel der Authentifizierung und aktive lokale
+logind-Sitzung übereinstimmen. Fehlt die Sitzungszuordnung, bleibt nur das
+Passwort. SSH und das Root-Konto werden nicht unterstützt.
+
 ## Alternative Einrichtung über die Kommandozeile
 
 ```sh
@@ -279,7 +376,7 @@ Sperrbildschirmdesign. Der PAM-Helfer beendet sich nach spätestens
 - **Keine zertifizierte Lebenderkennung.** Beide Sensoren erfassen dieselbe
   biometrische Eigenschaft. Es gibt keine Tiefenmessung oder kryptografische
   Sensorprüfung. Gezielte Täuschungen mit Video, Masken oder manipulierten
-  Geräten bleiben möglich. Der Helfer begrenzt keine aufeinanderfolgenden
+  Geräten bleiben möglich. Nur die Variante mit `pam_exec` begrenzt keine aufeinanderfolgenden
   Versuche über mehrere Aufrufe hinweg. Für hohe Schutzanforderungen die
   Gesichtsanmeldung deaktiviert lassen. Siehe auch die
   [NIST-Hinweise zu biometrischer Authentifizierung](https://pages.nist.gov/800-63-4/sp800-63b.html#biometrics).
@@ -291,7 +388,10 @@ Sperrbildschirmdesign. Der PAM-Helfer beendet sich nach spätestens
 
 ## Manuelle Installation deaktivieren und entfernen
 
-Zuerst für den eigenen Benutzer die Gesichtsanmeldung abschalten, die
+Bei Verwendung des Systemdienstes zuerst alle optionalen PAM-Einträge
+entfernen und die Profile in den Systemeinstellungen löschen. Anschließend
+`sudo make uninstall-pam` und `sudo make uninstall-service` ausführen.
+Für die Variante mit `pam_exec` zuerst die Gesichtsanmeldung abschalten, die
 Freigabe widerrufen und das lokale Profil löschen. So lässt sich auch ein
 Profil vor einer erneuten Aufnahme entfernen.
 
@@ -319,6 +419,7 @@ sudo make uninstall
 
 ```sh
 tests/installer.sh
+make pam
 cargo fmt --check
 cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release

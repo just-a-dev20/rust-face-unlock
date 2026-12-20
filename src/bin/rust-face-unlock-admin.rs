@@ -4,10 +4,16 @@
 #[path = "../pam_service.rs"]
 mod pam_service;
 
-use std::{env, fs, io::Write, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    env, fs,
+    io::{ErrorKind, Read, Write},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+};
 
 use anyhow::{Context, Result, bail, ensure};
-use nix::unistd::Uid;
+use nix::unistd::{Group, Uid};
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 fn publish(path: &Path, data: &[u8], replace: bool) -> Result<()> {
@@ -21,6 +27,22 @@ fn publish(path: &Path, data: &[u8], replace: bool) -> Result<()> {
     } else {
         file.persist_noclobber(path)?;
     }
+    Ok(())
+}
+
+fn provision(path: &Path, bytes: &[u8], digest: &str) -> Result<()> {
+    ensure!(
+        bytes.len() < 16384 && format!("{:x}", Sha256::digest(bytes)) == digest,
+        "Profil geändert"
+    );
+    let group = Group::from_name("rust-face-unlock")?.context("Dienstgruppe fehlt")?;
+    let mut file = NamedTempFile::new_in(path.parent().context("Fehlendes Verzeichnis")?)?;
+    file.write_all(bytes)?;
+    std::os::unix::fs::fchown(file.as_file(), None, Some(group.gid.as_raw()))?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o640))?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
     Ok(())
 }
 
@@ -39,12 +61,29 @@ fn main() -> Result<()> {
                 digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
                 "Ungültige Prüfsumme"
             );
+            let mut bytes = Vec::new();
+            std::io::stdin().take(16384).read_to_end(&mut bytes)?;
+            let config = if pam_service::native()? {
+                provision(&approval.with_extension("json"), &bytes, digest)?;
+                pam_service::NATIVE
+            } else {
+                pam_service::CONFIG
+            };
             if !pam_service::installed()? {
-                publish(Path::new(pam_service::PATH), pam_service::CONFIG, false)?;
+                publish(Path::new(pam_service::PATH), config, false)?;
             }
             publish(&approval, digest.as_bytes(), true)
         }
-        [op] if op == "revoke" => Ok(fs::remove_file(approval)?),
+        [op] if op == "revoke" => {
+            for ext in ["sha256", "login", "sudo", "json"] {
+                if let Err(e) = fs::remove_file(approval.with_extension(ext))
+                    && e.kind() != ErrorKind::NotFound
+                {
+                    return Err(e.into());
+                }
+            }
+            Ok(())
+        }
         _ => bail!("Unbekannte Aktion"),
     }
 }

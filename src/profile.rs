@@ -13,11 +13,12 @@ use tempfile::NamedTempFile;
 
 use crate::{camera::Devices, recognition::Template};
 
-const APPROVALS: &str = "/etc/rust-face-unlock";
+pub const APPROVALS: &str = "/etc/rust-face-unlock";
 
 pub struct CheckedProfile {
     pub profile: Profile,
     pub digest: String,
+    pub bytes: Vec<u8>,
 }
 
 pub fn approval_path() -> PathBuf {
@@ -127,6 +128,10 @@ impl Store {
         let mut bytes = Vec::new();
         file.take(16384).read_to_end(&mut bytes)?;
         ensure!(bytes.len() < 16384, "Profil zu groß");
+        Self::parse(bytes)
+    }
+
+    pub fn parse(bytes: Vec<u8>) -> Result<CheckedProfile> {
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let profile: Profile = serde_json::from_slice(&bytes)?;
         profile.face.validate()?;
@@ -134,7 +139,11 @@ impl Store {
             profile.devices.rgb.index != profile.devices.ir.index,
             "Doppelte Kamera im Profil"
         );
-        Ok(CheckedProfile { profile, digest })
+        Ok(CheckedProfile {
+            profile,
+            digest,
+            bytes,
+        })
     }
 
     pub fn remove(&self) -> Result<()> {

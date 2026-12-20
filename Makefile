@@ -35,7 +35,7 @@ install-pam:
 	install -Dm644 packaging/kde-face "$(PAM)"
 
 uninstall-pam:
-	cmp packaging/kde-face "$(PAM)"
+	cmp -s packaging/kde-face-native "$(PAM)" || cmp packaging/kde-face "$(PAM)"
 	rm "$(PAM)"
 
 uninstall:
@@ -69,3 +69,33 @@ install-kcm: install
 uninstall-kcm:
 	cmake --build target/kcm --target uninstall
 	rm -f "$(ADMIN)" "$(POLICY)"
+
+.PHONY: pam install-service uninstall-service
+pam: target/release/pam_rust_face_unlock.so
+
+target/release/pam_rust_face_unlock.so: pam/pam_rust_face_unlock.c
+	mkdir -p target/release
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,-z,defs,-z,relro,-z,now $(LDFLAGS) -o $@ $< -l:libpam.so.0 -l:libsystemd.so.0
+
+install-service: install
+	install -Dm755 target/release/pam_rust_face_unlock.so "$(DESTDIR)/usr/local/lib/security/pam_rust_face_unlock.so"
+	install -Dm644 packaging/rust-face-unlock.conf "$(DESTDIR)/usr/lib/sysusers.d/rust-face-unlock.conf"
+	install -Dm644 -t "$(DESTDIR)/etc/systemd/system/" packaging/rust-face-unlock.service packaging/rust-face-unlock.socket
+ifeq ($(DESTDIR),)
+	systemd-sysusers rust-face-unlock.conf
+	systemctl daemon-reload
+	systemctl enable --now rust-face-unlock.socket
+	systemctl try-restart rust-face-unlock.service
+endif
+
+uninstall-service:
+	test ! -e "$(PAM)"
+ifeq ($(DESTDIR),)
+	systemctl disable --now rust-face-unlock.socket
+	systemctl stop rust-face-unlock.service
+endif
+	rm -f "$(DESTDIR)/usr/local/lib/security/pam_rust_face_unlock.so" "$(DESTDIR)/usr/lib/sysusers.d/rust-face-unlock.conf"
+	rm -f "$(DESTDIR)/etc/systemd/system/rust-face-unlock.service" "$(DESTDIR)/etc/systemd/system/rust-face-unlock.socket"
+ifeq ($(DESTDIR),)
+	systemctl daemon-reload
+endif

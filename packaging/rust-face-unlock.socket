@@ -1,0 +1,10 @@
+[Unit]
+Description=Local face authentication socket
+
+[Socket]
+ListenStream=/run/rust-face-unlock.sock
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

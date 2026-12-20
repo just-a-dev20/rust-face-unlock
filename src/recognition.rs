@@ -115,6 +115,9 @@ pub fn observe(engine: &FaceEngine, images: (BgrImage, BgrImage)) -> Result<Opti
 pub struct Enrollment(Vec<Template>);
 
 impl Enrollment {
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
     pub fn add(&mut self, observation: Observation) -> Result<Option<Template>> {
         if !observation.yaw.iter().all(|v| v.abs() <= CENTER) {
             return Ok(None);
