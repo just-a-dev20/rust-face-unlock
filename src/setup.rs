@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::{
     camera, enroll, pam_service,
-    profile::{Store, approval_path},
+    profile::{Store, approval_path, has_system_profile},
     verify_profile,
 };
 
@@ -24,7 +24,7 @@ fn state(store: &Store) -> Result<()> {
     let mut state = json!({
         "cameras": camera::choices(),
         "present": present,
-        "orphan": !present && (approval_path().try_exists()? || approval_path().with_extension("json").try_exists()?),
+        "orphan": !present && has_system_profile()?,
         "approved": false,
         "installed": false
     });
@@ -97,9 +97,7 @@ pub fn run(store: &Store, args: &[String]) -> Result<()> {
             current.check_approval()
         }
         [op] if op == "remove" => {
-            if approval_path().try_exists()?
-                || approval_path().with_extension("json").try_exists()?
-            {
+            if has_system_profile()? {
                 authorize(&["revoke"], &[])?;
             }
             if store.path().is_symlink() || store.path().try_exists()? {

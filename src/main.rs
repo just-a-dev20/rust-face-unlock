@@ -87,6 +87,10 @@ fn verify_profile(profile: &Profile, preview: bool) -> Result<()> {
 }
 
 fn enroll(store: &Store, rgb: usize, ir: usize, preview: bool) -> Result<()> {
+    ensure!(
+        !profile::has_system_profile()?,
+        "Vor der Neuaufnahme die bisherige Freigabe in den Systemeinstellungen widerrufen."
+    );
     store.prepare()?;
     let mut cameras = Cameras::start(rgb, ir, None)?;
     let engine = recognition::load(Path::new(MODELS))?;

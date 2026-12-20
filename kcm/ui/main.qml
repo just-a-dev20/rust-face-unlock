@@ -279,7 +279,8 @@ KCM.SimpleKCM {
             }
             Hint {
                 visible: !root.scanning
-                text: !root.info.present ? "Schau allein in beide Kameras und folge den Hinweisen. Gespeichert werden nur Merkmale und Gerätekennungen, keine Bilder."
+                text: root.info.orphan ? "Eine frühere Freigabe ist noch vorhanden. Widerrufe sie vor der Neuaufnahme."
+                      : !root.info.present ? "Schau allein in beide Kameras und folge den Hinweisen. Gespeichert werden nur Merkmale und Gerätekennungen, keine Bilder."
                       : root.active ? "Um die Kameras zu wechseln, lösche das Profil und richte es erneut ein."
                       : "Teste die Erkennung vor der Aktivierung. Drehe den Kopf erst, wenn du dazu aufgefordert wirst."
             }
@@ -320,7 +321,7 @@ KCM.SimpleKCM {
                 Layout.preferredHeight: childrenRect.height
                 Controls.Button {
                     visible: !root.info.present
-                    enabled: root.ready
+                    enabled: root.ready && !root.info.orphan
                     text: "Gesicht aufnehmen"
                     icon.name: "camera-photo"
                     highlighted: true

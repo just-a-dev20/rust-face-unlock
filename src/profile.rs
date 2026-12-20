@@ -25,6 +25,10 @@ pub fn approval_path() -> PathBuf {
     Path::new(APPROVALS).join(format!("{}.sha256", Uid::current()))
 }
 
+pub fn has_system_profile() -> Result<bool> {
+    Ok(approval_path().try_exists()? || approval_path().with_extension("json").try_exists()?)
+}
+
 impl CheckedProfile {
     pub fn check_approval(&self) -> Result<()> {
         let path = approval_path();
