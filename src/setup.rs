@@ -21,12 +21,19 @@ fn provisioned() -> Result<bool> {
 fn state(store: &Store) -> Result<()> {
     let path = store.path();
     let present = path.is_symlink() || path.try_exists()?;
+    let mut extra_scopes = Vec::new();
+    for scope in ["login", "sudo"] {
+        if approval_path().with_extension(scope).try_exists()? {
+            extra_scopes.push(scope);
+        }
+    }
     let mut state = json!({
         "cameras": camera::choices(),
         "present": present,
         "orphan": !present && has_system_profile()?,
         "approved": false,
-        "installed": false
+        "installed": false,
+        "extraScopes": extra_scopes
     });
     match pam_service::installed() {
         Ok(installed) => state["installed"] = installed.into(),
@@ -38,6 +45,7 @@ fn state(store: &Store) -> Result<()> {
                 state["approved"] =
                     (checked.check_approval().is_ok() && provisioned().unwrap_or(false)).into();
                 state["devices"] = json!(checked.profile.devices);
+                state["fingerprint"] = checked.digest[..8].into();
             }
             Err(err) => state["problem"] = err.to_string().into(),
         }

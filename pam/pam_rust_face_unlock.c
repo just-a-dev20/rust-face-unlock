@@ -10,20 +10,6 @@
 #include <unistd.h>
 #include <security/pam_modules.h>
 #include <security/pam_ext.h>
-#include <systemd/sd-login.h>
-
-static int local_sudo(uid_t uid)
-{
-    char *session = NULL, *seat = NULL;
-    uid_t owner;
-    int ok = sd_pid_get_session(0, &session) >= 0 &&
-             sd_session_get_uid(session, &owner) >= 0 && owner == uid &&
-             sd_session_is_active(session) > 0 && sd_session_is_remote(session) == 0 &&
-             sd_session_get_seat(session, &seat) >= 0 && !strcmp(seat, "seat0");
-    free(session);
-    free(seat);
-    return ok;
-}
 
 static int verify(pam_handle_t *pamh, int fd, uid_t uid, unsigned char kind)
 {
@@ -60,7 +46,7 @@ static int verify(pam_handle_t *pamh, int fd, uid_t uid, unsigned char kind)
 
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
-    const void *service, *remote, *user, *caller;
+    const void *service, *remote, *user;
     if ((flags & PAM_SILENT) ||
         pam_get_item(pamh, PAM_SERVICE, &service) != PAM_SUCCESS || !service ||
         pam_get_item(pamh, PAM_RHOST, &remote) != PAM_SUCCESS || (remote && *(const char *)remote) ||
@@ -77,10 +63,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     else if (argc == 1 && !strcmp(argv[0], "login") && !geteuid() &&
              (!strcmp(service, "sddm") || !strcmp(service, "plasmalogin")))
         kind = 'L';
-    else if (argc == 1 && !strcmp(argv[0], "sudo") && !geteuid() && !strcmp(service, "sudo") &&
-             pam_get_item(pamh, PAM_RUSER, &caller) == PAM_SUCCESS && caller &&
-             !strcmp(caller, user) && local_sudo(pwd.pw_uid))
-        kind = 'S';
     else
         return PAM_AUTH_ERR;
 

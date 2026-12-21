@@ -257,7 +257,10 @@ Kameras öffnen sich nur für einen Versuch. Der Dienst prüft die lokale
 Peer-UID, für die Bildschirmsperre auch das aktive Konto an `seat0`. Prozesse
 dieses Kontos können ebenfalls einen Versuch anfordern. Nach drei erfolglosen
 Versuchen in 30 Sekunden müssen ältere Versuche aus dem Zeitfenster fallen.
-Ein Neustart des Dienstes löscht die Zähler. Die Passwortmethode bleibt verfügbar.
+Nach fünf aufeinanderfolgenden Fehlversuchen wird die Gesichtsentsperrung
+persistent unter `/var/lib/rust-face-unlock/attempts.json` vorübergehend
+gesperrt (5 Minuten, verdoppelnd bis 1 Stunde); auch ein Watchdog-Neustart
+löscht diesen Zähler nicht. Die Passwortmethode bleibt verfügbar.
 
 Bei der Freigabe wird eine **unverschlüsselte** Kopie des geprüften Profils
 unter `/etc/rust-face-unlock/<UID>.json` angelegt (root, Dienstgruppe, 0640).
@@ -268,20 +271,21 @@ Home-Verzeichnis allein widerruft die Kopie nicht. **Profil löschen** entfernt
 auch die Systemkopie und alle Freigaben. Vor einem Kontowechsel oder einer
 Wiedervergabe der UID die Daten unbedingt entfernen.
 
-### Optionale lokale Anmeldung und sudo
+### Optionale lokale Anmeldung
 
-Nur für Tests auf einem separaten System. Diese Optionen sind standardmäßig
-aus. Weder der Installer noch die Einstellungen ändern die PAM-Regeln für
-andere Dienste. Für jeden gewünschten Einsatz braucht es **beide** Freigaben.
+Nur für Tests auf einem separaten System. Diese Option ist standardmäßig aus.
+Weder der Installer noch die Einstellungen ändern die PAM-Regeln für andere
+Dienste. Für den Einsatz braucht es **beide** Freigaben. Die frühere
+`sudo`-Option wurde entfernt, da `sudo` standardmäßig `PAM_SILENT` setzt und
+der Prompt keinen Befehlsbezug bietet.
 
 - Ein Administrator erlaubt genau das getestete Profil. Dazu die bestehende
   root-eigene Datei `/etc/rust-face-unlock/<UID>.sha256` im selben Verzeichnis
-  als `<UID>.login` bzw. `<UID>.sudo` kopieren. Zum Widerruf die jeweilige
-  Kopie löschen. Nach einem Profilwechsel stimmt die alte Prüfsumme nicht mehr.
-- In der lokalen PAM-Konfiguration des jeweiligen Dienstes das Modul als
-  alternative Authentifizierung einbinden. Für `sddm` oder `plasmalogin`
-  lautet der Aufruf `/usr/local/lib/security/pam_rust_face_unlock.so login`,
-  für `sudo` entsprechend `/usr/local/lib/security/pam_rust_face_unlock.so sudo`.
+  als `<UID>.login` kopieren. Zum Widerruf die Kopie löschen. Nach einem
+  Profilwechsel stimmt die alte Prüfsumme nicht mehr.
+- In der lokalen PAM-Konfiguration von `sddm` oder `plasmalogin` das Modul als
+  alternative Authentifizierung einbinden:
+  `/usr/local/lib/security/pam_rust_face_unlock.so login`.
   Den Kontrollfluss des Distributionsstapels prüfen. Pflichtprüfungen wie
   Kontosperren und zusätzliche Faktoren müssen erhalten bleiben. Bei einem
   Fehler muss der reguläre Passwortpfad erreichbar sein. Keine globalen Regeln
@@ -290,9 +294,7 @@ andere Dienste. Für jeden gewünschten Einsatz braucht es **beide** Freigaben.
 Die Prüfung beginnt erst, wenn der Anmeldebildschirm PAM für das ausgewählte
 Konto aufruft. Die Oberfläche muss PAM-Hinweise darstellen können. Das Modul
 liefert kein Passwort für verschlüsselte Home-Verzeichnisse oder KWallet.
-Bei sudo müssen Aufrufer, Ziel der Authentifizierung und aktive lokale
-logind-Sitzung übereinstimmen. Fehlt die Sitzungszuordnung, bleibt nur das
-Passwort. SSH und das Root-Konto werden nicht unterstützt.
+SSH und das Root-Konto werden nicht unterstützt.
 
 ## Alternative Einrichtung über die Kommandozeile
 
@@ -374,9 +376,11 @@ Sperrbildschirmdesign. Der PAM-Helfer beendet sich nach spätestens
   120 ms auseinanderliegen. Virtuelle Geräte unter `/sys/devices/virtual`
   werden abgewiesen.
 - Beide Vergleiche müssen jeweils mindestens 0,55 Kosinusähnlichkeit erreichen.
-  Jede Phase der zufällig gewählten Bewegung braucht zwei aufeinanderfolgende
-  passende Bildpaare. Die Schwellen sind experimentell und wurden nicht für
-  deine Kamera oder echte IR-Daten kalibriert.
+  Die Prüfung verlangt zwei zufällig gewählte Kopfdrehungen mit zufälliger
+  Haltedauer (2–3 Bildpaare), bricht bei einer bestätigten Drehung in die
+  falsche Richtung ab und prüft die Übereinstimmung von Blickrichtung,
+  Position und Größe zwischen RGB- und IR-Kamera. Die Schwellen sind
+  experimentell und wurden nicht für deine Kamera oder echte IR-Daten kalibriert.
 - **Keine zertifizierte Lebenderkennung.** Beide Sensoren erfassen dieselbe
   biometrische Eigenschaft. Es gibt keine Tiefenmessung oder kryptografische
   Sensorprüfung. Gezielte Täuschungen mit Video, Masken oder manipulierten
@@ -440,14 +444,16 @@ am Plasma-Sperrbildschirm bleibt erforderlich.
 
 Für neue Binärreleases die Version in `Cargo.toml`, `Cargo.lock` und
 `kcm/CMakeLists.txt` aktualisieren und die Release-Notizen anpassen.
-`packaging/build-release.sh` baut und testet die Anwendung, sammelt die
-Lizenztexte der Rust-Abhängigkeiten und signiert Archiv und Installer mit
-OpenSSL. Zusätzlich zu den Build-Werkzeugen benötigt es `jq` und binutils.
-Die Ausgaben stehen in `target/dist/`. Veröffentliche nur die zur neuen
-Version gehörenden Assets unter dem passenden Tag `vX.Y.Z`.
+`packaging/build-release.sh --build` baut und testet die Anwendung und sammelt
+die Lizenztexte der Rust-Abhängigkeiten. Das Signieren erfolgt getrennt mit
+`RFU_SIGNING_KEY=/pfad/zum/schluessel packaging/build-release.sh --sign`
+(oder kombiniert mit `--all`). Zusätzlich zu den Build-Werkzeugen benötigt das
+Skript `jq` und binutils. Die Ausgaben stehen in `target/dist/`. Veröffentliche
+nur die zur neuen Version gehörenden Assets unter dem passenden Tag `vX.Y.Z`.
 
-Der private Ed25519-Schlüssel liegt außerhalb des Repositories. Standardpfad
-ist `~/.local/share/rust-face-unlock/release-ed25519.pem`. Alternativ setzt
-`RFU_SIGNING_KEY` den Pfad. Der Build prüft die Übereinstimmung mit
-`packaging/release-key.pem` und dem im Installer verankerten Schlüssel.
-Bewahre eine geschützte Sicherungskopie des privaten Schlüssels auf und lade ihn niemals in ein Release hoch.
+Der private Ed25519-Schlüssel sollte außerhalb des Build-Systems liegen (bzw.
+passwortgeschützt oder auf einem Hardware-Token) und niemals in Build-Skripten
+mit Drittanbietercode ungeschützt erreichbar sein. Der Signierschritt prüft die
+Übereinstimmung mit `packaging/release-key.pem` und dem im Installer verankerten
+Schlüssel. Bewahre eine geschützte Sicherungskopie des privaten Schlüssels auf
+und lade ihn niemals in ein Release hoch.

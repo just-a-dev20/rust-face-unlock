@@ -174,8 +174,38 @@ install_timer() {
     fi
 }
 
+check_pam_refs() {
+    local file
+    for file in /etc/pam.d/* /usr/lib/pam.d/*; do
+        [[ -f $file && $file != /etc/pam.d/kde-face ]] || continue
+        if grep -qE 'pam_rust_face_unlock\.so' "$file"; then
+            fail "PAM-Referenz gefunden in $file. Bitte zuerst entfernen."
+        fi
+    done
+}
+
+refresh_units() {
+    local name changed=0
+    for name in "$unit.service" "$unit.timer"; do
+        if [[ -f $current/$name ]] && ! cmp -s "$current/$name" "/etc/systemd/system/$name"; then
+            install -m644 "$current/$name" "/etc/systemd/system/$name"
+            changed=1
+        fi
+    done
+    if [[ $(readlink /etc/systemd/system/rust-face-unlock.service || :) == "$current/rust-face-unlock.service" ]]; then
+        changed=1
+    fi
+    if (( changed )); then
+        systemctl daemon-reload
+        if [[ $(readlink /etc/systemd/system/rust-face-unlock.service || :) == "$current/rust-face-unlock.service" ]]; then
+            systemctl try-restart rust-face-unlock.service
+        fi
+    fi
+}
+
 uninstall() {
     [[ -f $current/VERSION && -f $base/plugins ]] || fail "Keine verwaltete Installation."
+    check_pam_refs
     systemctl disable --now "$unit.timer"
     if [[ $(readlink /etc/systemd/system/rust-face-unlock.socket || :) == "$current/rust-face-unlock.socket" ]]; then
         systemctl disable --now rust-face-unlock.socket
@@ -236,9 +266,8 @@ main() {
         printf '%s\n' "$plugins" > "$base/plugins"
         link_files apply
         install_timer
-    elif [[ $(readlink /etc/systemd/system/rust-face-unlock.service || :) == "$current/rust-face-unlock.service" ]]; then
-        systemctl daemon-reload
-        systemctl try-restart rust-face-unlock.service
+    else
+        refresh_units
     fi
     rm -f -- "$base/uid" # No longer needed since v0.1.1.
     echo "Installiert. KDE-Systemeinstellungen neu öffnen → Gesichtsentsperrung."

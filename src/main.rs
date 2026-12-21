@@ -50,20 +50,22 @@ fn verify(
     mut report: impl FnMut(&str) -> Result<()>,
     mut frame: impl FnMut(&facecore::BgrImage) -> Result<()>,
 ) -> Result<()> {
-    let left = getrandom::u32().map_err(|_| anyhow::anyhow!("Keine Zufallsquelle"))? & 1 == 0;
-    let mut challenge = Challenge::new(left);
+    let entropy = getrandom::u32().map_err(|_| anyhow::anyhow!("Keine Zufallsquelle"))?;
+    let start = Instant::now();
+    let mut challenge = Challenge::from_entropy(entropy, start);
     let mut stage = Stage::Center;
     report(challenge.prompt())?;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = start + Duration::from_secs(12);
     loop {
         let images = cameras.capture(engine)?;
         frame(&images.0)?;
         let observation = recognition::observe(engine, images)?;
+        let now = Instant::now();
         ensure!(
-            Instant::now() < deadline,
+            now < deadline,
             "Zeit abgelaufen. Beleuchtung und beide Kameras prüfen."
         );
-        let next = challenge.advance(face, observation)?;
+        let next = challenge.advance(face, observation, now)?;
         if next != stage {
             report(challenge.prompt())?;
             stage = next;

@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use facecore::{BgrImage, FaceEngine};
@@ -19,20 +19,50 @@ pub struct CameraId {
     pub card: String,
 }
 
+fn sanitize_label(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn is_hardware_device(path: &Path, driver: &str, bus: &str) -> bool {
+    if !path.starts_with("/sys/devices")
+        || path.starts_with("/sys/devices/virtual")
+        || driver == "vivid"
+        || bus.is_empty()
+    {
+        return false;
+    }
+    let has_vhci = path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|s| s.starts_with("vhci_hcd"))
+    });
+    if has_vhci {
+        return false;
+    }
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|s| s.starts_with("pci") || s.starts_with("usb"))
+    })
+}
+
 fn open(index: usize) -> Result<(Device, CameraId)> {
     let device = Device::new(index).with_context(|| format!("/dev/video{index} öffnen"))?;
     let path = fs::canonicalize(format!("/sys/class/video4linux/video{index}"))?;
-    ensure!(
-        path.starts_with("/sys/devices") && !path.starts_with("/sys/devices/virtual"),
-        "Virtuelle Kamera abgelehnt"
-    );
     let caps = device.query_caps()?;
-    ensure!(!caps.bus.is_empty(), "Kamera ohne Buskennung");
+    ensure!(
+        is_hardware_device(&path, &caps.driver, &caps.bus),
+        "Virtuelle oder nicht unterstützte Kamera abgelehnt"
+    );
     let id = CameraId {
         index,
         bus: caps.bus,
         driver: caps.driver,
-        card: caps.card,
+        card: sanitize_label(&caps.card),
     };
     Ok((device, id))
 }
@@ -339,5 +369,30 @@ mod tests {
             raw_image(&format, &[4, 9]).unwrap().data,
             [4, 4, 4, 9, 9, 9]
         );
+    }
+
+    #[test]
+    fn filters_virtual_and_emulated_devices_and_strips_control_chars() {
+        assert!(is_hardware_device(
+            Path::new("/sys/devices/pci0000:00/0000:00:14.0/usb3/3-4/video4linux/video0"),
+            "uvcvideo",
+            "usb-0000:00:14.0-4",
+        ));
+        assert!(!is_hardware_device(
+            Path::new("/sys/devices/virtual/video4linux/video0"),
+            "v4l2loopback",
+            "platform:v4l2loopback-000",
+        ));
+        assert!(!is_hardware_device(
+            Path::new("/sys/devices/platform/vivid.0/video4linux/video0"),
+            "vivid",
+            "platform:vivid-000",
+        ));
+        assert!(!is_hardware_device(
+            Path::new("/sys/devices/platform/vhci_hcd.0/usb5/5-1/video4linux/video0"),
+            "uvcvideo",
+            "usb-vhci_hcd.0-1",
+        ));
+        assert_eq!(sanitize_label("Cam\x1b[31m\n\t0"), "Cam[31m0");
     }
 }

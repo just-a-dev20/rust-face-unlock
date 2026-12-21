@@ -113,6 +113,7 @@ KCM.SimpleKCM {
     }
 
     component CameraPicker: Controls.ComboBox {
+        id: combo
         required property string roleName
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -121,6 +122,24 @@ KCM.SimpleKCM {
         model: root.info.cameras.filter(c => c.role === roleName)
         displayText: count ? currentText : "Keine passende Kamera"
         enabled: !root.busy && count > 0
+        contentItem: Controls.Label {
+            text: combo.displayText
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            leftPadding: Kirigami.Units.smallSpacing
+        }
+        delegate: Controls.ItemDelegate {
+            required property var modelData
+            required property int index
+            width: ListView.view ? ListView.view.width : implicitWidth
+            contentItem: Controls.Label {
+                text: modelData.label
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+            }
+            highlighted: combo.highlightedIndex === index
+        }
     }
 
     ColumnLayout {
@@ -135,7 +154,10 @@ KCM.SimpleKCM {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.largeSpacing
                 Kirigami.Icon {
-                    source: Qt.resolvedUrl("face.svg")
+                    source: "edit-image-face-detect"
+                    fallback: "edit-image-face-detect-symbolic"
+                    isMask: true
+                    color: root.active ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.highlightColor
                     implicitWidth: Kirigami.Units.iconSizes.large
                     implicitHeight: implicitWidth
                 }
@@ -366,6 +388,12 @@ KCM.SimpleKCM {
                 }
             }
             Hint {
+                visible: root.info.extraScopes && root.info.extraScopes.length > 0 && !root.scanning
+                text: "Zusätzliche Freigaben bleiben bei „Deaktivieren“ aktiv: "
+                      + (root.info.extraScopes || []).join(", ")
+                      + ". Zum Widerrufen „Profil löschen …“ verwenden."
+            }
+            Hint {
                 visible: root.active && !root.scanning
                 text: "Benötigt die Plasma-Erweiterung für parallele Anmeldung. Ohne Erweiterung wählst du am Sperrbildschirm „Gesicht“."
             }
@@ -380,6 +408,7 @@ KCM.SimpleKCM {
         id: activateDialog
         title: "Gesichtsentsperrung aktivieren?"
         subtitle: "Benötigt KScreenLocker mit separater Gesichtsanmeldung (kde-face, z. B. Plasma 6.8). " +
+                  (root.tested ? "Profil-Fingerabdruck: " + root.tested.slice(0, 8) + ". " : "") +
                   (root.info.installed ? "" : "Der PAM-Dienst kde-face wird systemweit hinzugefügt. ") +
                   "Der Systemdienst erhält eine geschützte Kopie deines geprüften Profils, falls er eingerichtet ist. Die Passwortanmeldung bleibt verfügbar."
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel

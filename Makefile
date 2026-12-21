@@ -75,7 +75,7 @@ pam: target/release/pam_rust_face_unlock.so
 
 target/release/pam_rust_face_unlock.so: pam/pam_rust_face_unlock.c
 	mkdir -p target/release
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,-z,defs,-z,relro,-z,now $(LDFLAGS) -o $@ $< -l:libpam.so.0 -l:libsystemd.so.0
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,-z,defs,-z,relro,-z,now $(LDFLAGS) -o $@ $< -l:libpam.so.0
 
 install-service: install
 	install -Dm755 target/release/pam_rust_face_unlock.so "$(DESTDIR)/usr/local/lib/security/pam_rust_face_unlock.so"
@@ -90,6 +90,7 @@ endif
 
 uninstall-service:
 	test ! -e "$(PAM)"
+	! grep -qsE 'pam_rust_face_unlock\.so' "$(DESTDIR)/etc/pam.d"/* "$(DESTDIR)/usr/lib/pam.d"/*
 ifeq ($(DESTDIR),)
 	systemctl disable --now rust-face-unlock.socket
 	systemctl stop rust-face-unlock.service
